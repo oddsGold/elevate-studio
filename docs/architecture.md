@@ -23,7 +23,7 @@ _Схема бази даних — окремо, у [`database.md`](./database.
  │ Vercel: Next.js                │   │ Cloudflare R2│◄────┘
  │  • сторінки платформи          │   │ файли, блоби │
  │  • /api/* (API для редактора)  │──►│ проєктів,    │
- │  • NextAuth                    │   │ похідні      │
+ │  • Better Auth                 │   │ похідні      │
  │  • Stripe webhooks             │   └──────▲───────┘
  │  • AI-проксі чату + usage      │          │ читає/пише
  └──┬─────────┬────────────┬──────┘          │
@@ -47,7 +47,7 @@ _Схема бази даних — окремо, у [`database.md`](./database.
 |---|---|---|
 | Застосунок і API | **Next.js (App Router) на Vercel** | є досвід; редактор уже чекає API на тому самому домені |
 | БД | **PostgreSQL (Neon)** + Prisma | serverless-драйвер для Vercel; Prisma вже знайома з Elevate 2.0, код upload переноситься легко |
-| Авторизація | **NextAuth (Auth.js)**, сесії в БД | редактор читає `/api/auth/session` і працює на cookie |
+| Авторизація | **Better Auth**, сесії в БД, httpOnly cookie | редактор працює на cookie того самого домену; Auth.js (NextAuth) з вересня 2025 лише в режимі патчів безпеки, для нових проєктів автори радять Better Auth; плагін Organization закриває майбутні команди (Workspace) |
 | Файли | **Cloudflare R2** | рішення замовника; безкоштовний egress для відео |
 | Обробка медіа | **Cloudflare Containers** + Worker + Queues | рішення замовника; ffmpeg поруч із R2 |
 | Оплата | **Stripe** (Checkout + Customer Portal + webhooks) | рішення замовника |
@@ -70,7 +70,7 @@ _Схема бази даних — окремо, у [`database.md`](./database.
 | `/` | публічна | лендинг: головний екран з кнопками «Увійти» / «Зареєструватися», основні функції, чому ми, ціни, FAQ, контакти |
 | `/pricing` | публічна | тарифи (або розділ лендингу); кнопка тарифу веде на реєстрацію, потім у Stripe Checkout |
 | `/terms`, `/privacy` | публічна | умови використання й політика конфіденційності (обов'язкові для Stripe) |
-| `/login`, `/signup` | публічна | вхід і реєстрація (NextAuth) |
+| `/login`, `/signup` | публічна | вхід і реєстрація (Better Auth) |
 | `/projects` | після входу | «Мої проєкти»: список, створення, перейменування, видалення, мініатюри |
 | `/editor/?project=ID` | після входу | редактор (§2) |
 | `/usage` | після входу | weekly usage |
@@ -88,7 +88,7 @@ _Схема бази даних — окремо, у [`database.md`](./database.
 
 1. CI платформи бере веб-збірку редактора з `Elevate-Studio-Metal` (`pnpm build:web`, `base: '/editor/'` уже налаштовано у `vite.web.config.ts`) за **зафіксованим комітом** і кладе її в `public/editor/`. Коміт редактора записується в `public/editor/build.json`, як зараз в Elevate 2.0. Ручного `vendor-editor.sh` більше немає.
 2. Редактор відкривається окремою сторінкою на весь екран: `/editor/?project=ID`. Це наша рекомендація; альтернатива — iframe всередині платформи (питання §9.4).
-3. Той самий домен → cookie сесії NextAuth їде автоматично (`credentials: 'same-origin'`). Токенів у редакторі немає.
+3. Той самий домен → cookie сесії Better Auth їде автоматично (`credentials: 'same-origin'`). Токенів у редакторі немає. Редактор читає користувача з `GET /api/auth/session` (формат NextAuth з S1) — робимо невеликий маршрут-сумісник, що віддає сесію Better Auth у цьому форматі, щоб редактор не змінювати.
 4. У редакторі змінюється тільки транспортний шар `src/renderer/lib/transport/`:
    - канал `cloud` → наш API (формат див. §3);
    - канал `mac` і relay (`websocket-connection.ts`, `ReconnectingRelayConnection`, банер «Render node offline») прибираються;
