@@ -1,8 +1,6 @@
-# Dependencies
 node_modules/
 .pnpm-store/
 
-# Next.js / build output
 .next/
 out/
 build/
@@ -10,35 +8,33 @@ dist/
 *.tsbuildinfo
 next-env.d.ts
 
-# Vendored editor build (copied from Elevate-Studio-Metal by CI)
+server/generated/
+
 public/editor/
 
-# Env & secrets — commit only .env.example
 .env
 .env.*
 !.env.example
 .dev.vars
 
-# Vercel
 .vercel/
 
-# Cloudflare (wrangler)
 .wrangler/
 
-# Tests & coverage
 coverage/
 playwright-report/
 test-results/
 
-# Logs
 *.log
 npm-debug.log*
 pnpm-debug.log*
 
-# OS / editors
 .DS_Store
 Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+
+AGENTS.md
+CLAUDE.md
