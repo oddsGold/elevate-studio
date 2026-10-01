@@ -2,11 +2,13 @@ import "server-only";
 import { prisma } from "@/server/db";
 import { notFound } from "@/server/http/errors";
 import { assertCanCreate, getAccess } from "@/server/modules/access";
+import { requireOwnedFolder } from "@/server/modules/folders";
+import { folderNameSchema } from "@/shared/schemas/folder";
 import { projectNameSchema } from "@/shared/schemas/project";
 
-export async function listProjects(userId: string) {
+export async function listProjects(userId: string, folderId?: string) {
   return prisma.project.findMany({
-    where: { ownerId: userId, deletedAt: null },
+    where: { ownerId: userId, deletedAt: null, ...(folderId && { folderId }) },
     orderBy: { updatedAt: "desc" },
   });
 }
@@ -23,10 +25,20 @@ export async function requireOwnedProject(userId: string, projectId: string) {
   return project;
 }
 
-export async function createProject(userId: string, name = "") {
+async function requireOwnedProjects(userId: string, projectIds: string[]) {
+  const ids = [...new Set(projectIds)];
+  const owned = await prisma.project.count({
+    where: { id: { in: ids }, ownerId: userId, deletedAt: null },
+  });
+  if (owned !== ids.length) throw notFound("Project");
+  return ids;
+}
+
+export async function createProject(userId: string, name = "", folderId: string | null = null) {
   assertCanCreate(await getAccess(userId));
+  if (folderId) await requireOwnedFolder(userId, folderId);
   return prisma.project.create({
-    data: { ownerId: userId, name: projectNameSchema.parse(name) },
+    data: { ownerId: userId, name: projectNameSchema.parse(name), folderId },
   });
 }
 
@@ -39,9 +51,30 @@ export async function renameProject(userId: string, projectId: string, name: str
 }
 
 export async function deleteProject(userId: string, projectId: string) {
-  const project = await requireOwnedProject(userId, projectId);
-  await prisma.project.update({
-    where: { id: project.id },
+  await deleteProjects(userId, [projectId]);
+}
+
+export async function deleteProjects(userId: string, projectIds: string[]) {
+  const ids = await requireOwnedProjects(userId, projectIds);
+  await prisma.project.updateMany({
+    where: { id: { in: ids } },
     data: { deletedAt: new Date() },
+  });
+}
+
+export async function moveProjects(userId: string, projectIds: string[], folderId: string | null) {
+  if (folderId) await requireOwnedFolder(userId, folderId);
+  const ids = await requireOwnedProjects(userId, projectIds);
+  await prisma.project.updateMany({ where: { id: { in: ids } }, data: { folderId } });
+}
+
+export async function moveProjectsToNewFolder(userId: string, projectIds: string[], name: string) {
+  const ids = await requireOwnedProjects(userId, projectIds);
+  return prisma.$transaction(async (tx) => {
+    const folder = await tx.folder.create({
+      data: { ownerId: userId, name: folderNameSchema.parse(name) },
+    });
+    await tx.project.updateMany({ where: { id: { in: ids } }, data: { folderId: folder.id } });
+    return folder;
   });
 }

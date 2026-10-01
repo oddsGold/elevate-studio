@@ -23,6 +23,7 @@ model User {
   subscription     Subscription?
   usagePeriods     UsagePeriod[]
   projects         Project[]
+  folders          Folder[]
 
   @@unique([email])
   @@map("user")
@@ -153,11 +154,30 @@ model Project {
   dataRevision  Int       @default(0)
   dataSizeBytes Int       @default(0)
   sizeBytes     BigInt    @default(0)
+  folderId      String?
+  folder        Folder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
   lastOpenedAt  DateTime?
   deletedAt     DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
   @@index([ownerId, deletedAt, updatedAt])
+  @@index([folderId])
   @@map("project")
+}
+
+model Folder {
+  id        String    @id @default(cuid())
+  ownerId   String
+  owner     User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name      String
+  parentId  String?
+  parent    Folder?   @relation("FolderTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children  Folder[]  @relation("FolderTree")
+  projects  Project[]
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([ownerId, parentId])
+  @@map("folder")
 }

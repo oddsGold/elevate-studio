@@ -1,16 +1,26 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useId } from "react";
 
 type Props = {
-  name: string;
-  storage: string;
-  pending: boolean;
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  pending?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 };
 
-export function DeleteProjectDialog({ name, storage, pending, onConfirm, onCancel }: Props) {
+export function ConfirmDialog({
+  title,
+  message,
+  confirmLabel = "Delete",
+  pending = false,
+  onConfirm,
+  onCancel,
+}: Props) {
+  const titleId = useId();
+
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") onCancel();
@@ -24,17 +34,15 @@ export function DeleteProjectDialog({ name, storage, pending, onConfirm, onCance
       <div
         role="alertdialog"
         aria-modal="true"
-        aria-labelledby="delete-project-title"
+        aria-labelledby={titleId}
         onClick={(event) => event.stopPropagation()}
-        className="bg-panel shadow-modal rounded-ui-lg flex w-80 flex-col gap-4 p-4"
+        className="bg-panel shadow-modal rounded-ui-lg text-ui flex w-80 flex-col gap-4 p-4"
       >
         <div className="flex flex-col gap-1">
-          <span id="delete-project-title" className="text-ui-lg font-strong">
-            Delete “{name}”?
+          <span id={titleId} className="text-ui-lg font-strong">
+            {title}
           </span>
-          <span className="text-muted text-pretty">
-            The project and its {storage} of media will be removed. This can’t be undone.
-          </span>
+          <span className="text-muted text-pretty">{message}</span>
         </div>
         <div className="flex justify-end gap-2">
           <button
@@ -51,7 +59,7 @@ export function DeleteProjectDialog({ name, storage, pending, onConfirm, onCance
             onClick={onConfirm}
             className="bg-danger hover:bg-danger-hover rounded-ui h-6 px-2 text-white disabled:opacity-60"
           >
-            Delete
+            {confirmLabel}
           </button>
         </div>
       </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useRef, useState, useTransition } from "react";
 import { createProjectAction } from "@/app/actions/projects";
 import { useDismiss } from "@/shared/hooks/use-dismiss";
@@ -9,6 +9,9 @@ import { MenuItem, MenuPanel } from "./menu";
 
 export function NewProjectButton() {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const folderId = pathname === "/" ? searchParams.get("folder") : null;
   const [menuOpen, setMenuOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
@@ -20,9 +23,11 @@ export function NewProjectButton() {
     setMenuOpen(false);
     setError(null);
     startTransition(async () => {
-      const result = await createProjectAction();
+      const result = await createProjectAction(folderId);
       if (!result.ok) return setError(result.error);
-      router.push(`/?rename=${result.data}`);
+      const params = new URLSearchParams({ rename: result.data });
+      if (folderId) params.set("folder", folderId);
+      router.push(`/?${params}`);
     });
   }
 

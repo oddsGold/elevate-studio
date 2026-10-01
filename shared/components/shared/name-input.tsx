@@ -1,15 +1,25 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { MAX_PROJECT_NAME_LENGTH } from "@/shared/schemas/project";
+import { MAX_NAME_LENGTH } from "@/shared/schemas/name";
 
 type Props = {
-  initialName: string;
+  label: string;
+  initialName?: string;
+  placeholder?: string;
+  submitUnchanged?: boolean;
   onSubmit: (name: string) => void;
   onCancel: () => void;
 };
 
-export function RenameInput({ initialName, onSubmit, onCancel }: Props) {
+export function NameInput({
+  label,
+  initialName = "",
+  placeholder,
+  submitUnchanged = false,
+  onSubmit,
+  onCancel,
+}: Props) {
   const [value, setValue] = useState(initialName);
   const ref = useRef<HTMLInputElement>(null);
   const done = useRef(false);
@@ -22,16 +32,17 @@ export function RenameInput({ initialName, onSubmit, onCancel }: Props) {
   function finish(save: boolean) {
     if (done.current) return;
     done.current = true;
-    if (save && value.trim() !== initialName) onSubmit(value);
+    if (save && (submitUnchanged || value.trim() !== initialName)) onSubmit(value);
     else onCancel();
   }
 
   return (
     <input
       ref={ref}
-      aria-label="Project name"
+      aria-label={label}
       value={value}
-      maxLength={MAX_PROJECT_NAME_LENGTH}
+      placeholder={placeholder}
+      maxLength={MAX_NAME_LENGTH}
       spellCheck={false}
       onChange={(event) => setValue(event.target.value)}
       onKeyDown={(event) => {
@@ -39,7 +50,7 @@ export function RenameInput({ initialName, onSubmit, onCancel }: Props) {
         if (event.key === "Escape") finish(false);
       }}
       onBlur={() => finish(true)}
-      className="bg-raised border-brand rounded-ui h-6 w-full min-w-0 border px-2 outline-none"
+      className="bg-raised border-brand placeholder:text-subtle rounded-ui h-6 w-full min-w-0 border px-2 outline-none"
     />
   );
 }

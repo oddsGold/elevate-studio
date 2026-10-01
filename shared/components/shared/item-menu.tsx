@@ -4,15 +4,17 @@ import { MoreHorizontal } from "lucide-react";
 import { useCallback, useRef, useState } from "react";
 import { useDismiss } from "@/shared/hooks/use-dismiss";
 import { cn } from "@/shared/lib/utils";
-import { MenuItem, MenuPanel, MenuSeparator } from "../menu";
+import { MenuItem, MenuPanel, MenuSeparator } from "./menu";
 
 type Props = {
-  storage: string;
+  label: string;
+  info?: { title: string; value: string };
   onRename: () => void;
   onDelete: () => void;
+  className?: string;
 };
 
-export function ProjectMenu({ storage, onRename, onDelete }: Props) {
+export function ItemMenu({ label, info, onRename, onDelete, className }: Props) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -24,10 +26,14 @@ export function ProjectMenu({ storage, onRename, onDelete }: Props) {
   }
 
   return (
-    <div ref={ref} className="relative flex-none">
+    <div
+      ref={ref}
+      className={cn("relative flex-none", open ? "flex" : className)}
+      onClick={(event) => event.stopPropagation()}
+    >
       <button
         type="button"
-        aria-label="More"
+        aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -40,11 +46,15 @@ export function ProjectMenu({ storage, onRename, onDelete }: Props) {
       </button>
       {open && (
         <MenuPanel className="top-7 right-0">
-          <div className="flex flex-col px-2 pb-2">
-            <span className="text-subtle">Storage</span>
-            <span>{storage}</span>
-          </div>
-          <MenuSeparator />
+          {info && (
+            <>
+              <div className="flex flex-col px-2 pb-2">
+                <span className="text-subtle">{info.title}</span>
+                <span>{info.value}</span>
+              </div>
+              <MenuSeparator />
+            </>
+          )}
           <MenuItem onSelect={() => pick(onRename)}>Rename</MenuItem>
           <MenuItem danger onSelect={() => pick(onDelete)}>
             Delete

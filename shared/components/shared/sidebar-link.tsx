@@ -7,11 +7,10 @@ import { cn } from "@/shared/lib/utils";
 type Props = {
   href: string;
   icon: React.ReactNode;
-  count?: number;
   children: React.ReactNode;
 };
 
-export function SidebarLink({ href, icon, count, children }: Props) {
+export function SidebarLink({ href, icon, children }: Props) {
   const active = usePathname() === href;
 
   return (
@@ -25,7 +24,6 @@ export function SidebarLink({ href, icon, count, children }: Props) {
     >
       <span className="flex flex-none">{icon}</span>
       <span className="min-w-0 flex-1 truncate">{children}</span>
-      {count !== undefined && <span className="text-subtle">{count}</span>}
     </Link>
   );
 }

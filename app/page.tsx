@@ -1,5 +1,8 @@
 import Link from "next/link";
-import { listProjects } from "@/server/modules/projects";
+import { notFound } from "next/navigation";
+import { ApiError } from "@/server/http/errors";
+import { listFolders, requireOwnedFolder } from "@/server/modules/folders";
+import { countProjects, listProjects } from "@/server/modules/projects";
 import { getSession } from "@/server/session";
 import { AppShell, SiteHeader } from "@/shared/components/shared";
 import { ProjectsBrowser } from "@/shared/components/shared/projects/projects-browser";
@@ -9,11 +12,27 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
   const session = await getSession();
 
   if (session) {
-    const { rename } = await searchParams;
-    const projects = await listProjects(session.user.id);
+    const userId = session.user.id;
+    const { rename, folder: folderParam } = await searchParams;
+    const folderId = typeof folderParam === "string" ? folderParam : undefined;
+    const folder = folderId
+      ? await requireOwnedFolder(userId, folderId).catch((err) => {
+          if (err instanceof ApiError && err.status === 404) notFound();
+          throw err;
+        })
+      : null;
+    const [projects, projectCount, folders] = await Promise.all([
+      listProjects(userId, folder?.id),
+      countProjects(userId),
+      listFolders(userId),
+    ]);
 
     return (
-      <AppShell userName={session.user.name || session.user.email} projectCount={projects.length}>
+      <AppShell
+        userName={session.user.name || session.user.email}
+        projectCount={projectCount}
+        folders={folders}
+      >
         <main className="flex flex-col gap-6 px-8 py-6">
           <PromptBox />
           <ProjectsBrowser
@@ -23,6 +42,8 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
               updatedAt: project.updatedAt.toISOString(),
               sizeBytes: Number(project.sizeBytes),
             }))}
+            folder={folder && { id: folder.id, name: folder.name }}
+            folders={folders}
             renameId={typeof rename === "string" ? rename : undefined}
           />
         </main>
