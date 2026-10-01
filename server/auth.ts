@@ -1,13 +1,49 @@
 import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { nextCookies } from "better-auth/next-js";
+import { captcha, magicLink } from "better-auth/plugins";
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
+const HOUR = 60 * 60;
+const DAY = 24 * HOUR;
+
+const emails = () => import("@/server/modules/auth/emails");
+
+const google =
+  env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
+    ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET }
+    : undefined;
+
+const apple =
+  env.APPLE_CLIENT_ID && env.APPLE_CLIENT_SECRET
+    ? {
+        clientId: env.APPLE_CLIENT_ID,
+        clientSecret: env.APPLE_CLIENT_SECRET,
+        appBundleIdentifier: env.APPLE_APP_BUNDLE_IDENTIFIER,
+      }
+    : undefined;
+
+const turnstile = env.TURNSTILE_SECRET_KEY
+  ? captcha({
+      provider: "cloudflare-turnstile",
+      secretKey: env.TURNSTILE_SECRET_KEY,
+      endpoints: ["/sign-up/email", "/sign-in/magic-link", "/request-password-reset"],
+    })
+  : undefined;
+
+export const captchaSiteKey = env.TURNSTILE_SITE_KEY;
+
+export const enabledSocialProviders = {
+  google: Boolean(google),
+  apple: Boolean(apple),
+};
 
 export const auth = betterAuth({
   secret: env.BETTER_AUTH_SECRET,
   baseURL: env.BETTER_AUTH_URL,
   database: prismaAdapter(prisma, { provider: "postgresql" }),
+  trustedOrigins: apple ? ["https://appleid.apple.com"] : [],
   user: {
     additionalFields: {
       role: {
@@ -17,10 +53,71 @@ export const auth = betterAuth({
       },
     },
   },
+  emailAndPassword: {
+    enabled: true,
+    requireEmailVerification: true,
+    minPasswordLength: 8,
+    maxPasswordLength: 128,
+    resetPasswordTokenExpiresIn: HOUR,
+    revokeSessionsOnPasswordReset: true,
+    sendResetPassword: async ({ user, url }) =>
+      (await emails()).sendPasswordResetEmail(user.email, url),
+  },
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path !== "/sign-up/email") return;
+      const email = String(ctx.body?.email ?? "").toLowerCase();
+      const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+      if (existing) {
+        throw new APIError("UNPROCESSABLE_ENTITY", {
+          code: "USER_ALREADY_EXISTS",
+          message: "User already exists",
+        });
+      }
+    }),
+  },
+  emailVerification: {
+    sendOnSignUp: true,
+    sendOnSignIn: true,
+    autoSignInAfterVerification: true,
+    expiresIn: DAY,
+    sendVerificationEmail: async ({ user, url }) =>
+      (await emails()).sendVerificationEmail(user.email, url),
+  },
+  rateLimit: {
+    storage: "database",
+    customRules: {
+      "/sign-up/email": { window: 10 * 60, max: 5 },
+    },
+  },
   session: {
+    expiresIn: 30 * DAY,
+    updateAge: DAY,
     cookieCache: { enabled: true, maxAge: 5 * 60 },
   },
-  plugins: [nextCookies()],
+  account: {
+    encryptOAuthTokens: true,
+    accountLinking: {
+      enabled: true,
+      trustedProviders: ["google", "apple"],
+    },
+  },
+  socialProviders: {
+    ...(google && { google }),
+    ...(apple && { apple }),
+  },
+  plugins: [
+    ...(turnstile ? [turnstile] : []),
+    magicLink({
+      expiresIn: 15 * 60,
+      disableSignUp: true,
+      sendMagicLink: async ({ email, url }, ctx) => {
+        const sending = emails().then((module) => module.sendMagicLinkEmail(email, url));
+        await (ctx ? ctx.context.runInBackgroundOrAwait(sending) : sending);
+      },
+    }),
+    nextCookies(),
+  ],
 });
 
 export type Session = typeof auth.$Infer.Session;

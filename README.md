@@ -17,6 +17,15 @@ pnpm db:migrate           # apply migrations
 pnpm dev                  # http://localhost:3000
 ```
 
+### Sign-in
+
+Users create an account with email and password (the email has to be confirmed before the first sign-in), then sign in with the password or an emailed sign-in link. Google and Apple work for both. Sessions last 30 days and are extended on every visit.
+
+- **Emails** (confirmation, sign-in link, password reset) work out of the box: without `RESEND_API_KEY` they are printed to the `pnpm dev` console instead of being sent.
+- **Google** works once `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. Create an OAuth client (type "Web application") in Google Cloud Console with the redirect URI `http://localhost:3000/api/auth/callback/google`.
+- **Apple** works once `APPLE_CLIENT_ID` and `APPLE_CLIENT_SECRET` are set. It needs an Apple Developer account and an HTTPS domain, so it can't be tested on localhost.
+- **Captcha** (Cloudflare Turnstile) protects sign-up, the emailed sign-in link and password reset once `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set; without them it is off. It stays invisible unless Cloudflare asks the visitor to click "Verify you are human". For local development use Cloudflare's test keys: `1x00000000000000000000AA` / `1x0000000000000000000000000000000AA` always pass, and the site key `3x00000000000000000000FF` always shows the checkbox. Production needs real keys from the Cloudflare dashboard (Turnstile → Add widget).
+
 ## Scripts
 
 | Script                             | What it does                                                                       |
