@@ -1,0 +1,56 @@
+"use client";
+
+import { MoreHorizontal } from "lucide-react";
+import { useCallback, useRef, useState } from "react";
+import { useDismiss } from "@/shared/hooks/use-dismiss";
+import { cn } from "@/shared/lib/utils";
+import { MenuItem, MenuPanel, MenuSeparator } from "../menu";
+
+type Props = {
+  storage: string;
+  onRename: () => void;
+  onDelete: () => void;
+};
+
+export function ProjectMenu({ storage, onRename, onDelete }: Props) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  useDismiss(ref, open, close);
+
+  function pick(action: () => void) {
+    setOpen(false);
+    action();
+  }
+
+  return (
+    <div ref={ref} className="relative flex-none">
+      <button
+        type="button"
+        aria-label="More"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className={cn(
+          "text-muted hover:bg-raised-hover hover:text-foreground rounded-ui flex size-6 items-center justify-center",
+          open && "bg-raised-hover",
+        )}
+      >
+        <MoreHorizontal className="size-4" />
+      </button>
+      {open && (
+        <MenuPanel className="top-7 right-0">
+          <div className="flex flex-col px-2 pb-2">
+            <span className="text-subtle">Storage</span>
+            <span>{storage}</span>
+          </div>
+          <MenuSeparator />
+          <MenuItem onSelect={() => pick(onRename)}>Rename</MenuItem>
+          <MenuItem danger onSelect={() => pick(onDelete)}>
+            Delete
+          </MenuItem>
+        </MenuPanel>
+      )}
+    </div>
+  );
+}

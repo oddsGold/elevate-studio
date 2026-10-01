@@ -11,6 +11,10 @@ export async function listProjects(userId: string) {
   });
 }
 
+export async function countProjects(userId: string) {
+  return prisma.project.count({ where: { ownerId: userId, deletedAt: null } });
+}
+
 export async function requireOwnedProject(userId: string, projectId: string) {
   const project = await prisma.project.findFirst({
     where: { id: projectId, ownerId: userId, deletedAt: null },
