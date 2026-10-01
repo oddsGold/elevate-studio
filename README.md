@@ -39,6 +39,8 @@ Users create an account with email and password (the email has to be confirmed b
 | `pnpm db:studio`                   | browse the database                                                                |
 | `pnpm auth:generate`               | regenerate Better Auth models in the Prisma schema after changing `server/auth.ts` |
 
+Tests that touch the database need `pnpm db:up`. They run against a separate `<database>_test` database (created and migrated automatically from `DATABASE_URL`) and wipe it between tests, so your development data is never touched.
+
 ## Project structure
 
 ```

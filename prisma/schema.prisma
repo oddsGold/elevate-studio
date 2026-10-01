@@ -22,6 +22,7 @@ model User {
   storageUsedBytes BigInt        @default(0)
   subscription     Subscription?
   usagePeriods     UsagePeriod[]
+  projects         Project[]
 
   @@unique([email])
   @@map("user")
@@ -140,4 +141,23 @@ model UsagePeriod {
   @@unique([userId, startsAt])
   @@index([userId, endsAt])
   @@map("usage_period")
+}
+
+model Project {
+  id            String    @id @default(cuid())
+  ownerId       String
+  owner         User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name          String
+  thumbKey      String?
+  dataKey       String?
+  dataRevision  Int       @default(0)
+  dataSizeBytes Int       @default(0)
+  sizeBytes     BigInt    @default(0)
+  lastOpenedAt  DateTime?
+  deletedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([ownerId, deletedAt, updatedAt])
+  @@map("project")
 }
