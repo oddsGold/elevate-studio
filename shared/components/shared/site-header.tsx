@@ -15,7 +15,7 @@ export function SiteHeader() {
         <div className="flex items-center gap-4 text-sm">
           <Link href="/pricing">Pricing</Link>
           {isPending ? null : session ? (
-            <Link href="/projects">My projects</Link>
+            <Link href="/">Home</Link>
           ) : (
             <>
               <Link href="/login">Sign in</Link>
