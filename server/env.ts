@@ -18,6 +18,10 @@ const schema = z
     APPLE_APP_BUNDLE_IDENTIFIER: optional,
     TURNSTILE_SITE_KEY: optional,
     TURNSTILE_SECRET_KEY: optional,
+    BILLING_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
     RESEND_API_KEY: optional,
     EMAIL_FROM: z.string().default("ElevateStudio <no-reply@localhost>"),
   })

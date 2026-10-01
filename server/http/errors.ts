@@ -16,9 +16,13 @@ export const badRequest = (message = "Bad request", details?: Record<string, unk
   new ApiError(400, message, details);
 export const unauthorized = () => new ApiError(401, "Unauthorized");
 export const forbidden = () => new ApiError(403, "Forbidden");
+export const paymentRequired = (message = "Payment required", details?: Record<string, unknown>) =>
+  new ApiError(402, message, details);
 export const notFound = (what = "Resource") => new ApiError(404, `${what} not found`);
 export const conflict = (message = "Conflict", details?: Record<string, unknown>) =>
   new ApiError(409, message, details);
+export const payloadTooLarge = (message = "Payload too large", details?: Record<string, unknown>) =>
+  new ApiError(413, message, details);
 
 export function toErrorResponse(err: unknown): NextResponse {
   if (err instanceof ApiError) {

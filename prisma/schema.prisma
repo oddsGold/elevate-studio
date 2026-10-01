@@ -19,6 +19,10 @@ model User {
   sessions      Session[]
   accounts      Account[]
 
+  storageUsedBytes BigInt        @default(0)
+  subscription     Subscription?
+  usagePeriods     UsagePeriod[]
+
   @@unique([email])
   @@map("user")
 }
@@ -79,4 +83,61 @@ model RateLimit {
 
   @@unique([key])
   @@map("rateLimit")
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  INCOMPLETE
+  INCOMPLETE_EXPIRED
+}
+
+enum BillingInterval {
+  MONTH
+  YEAR
+}
+
+model Subscription {
+  id                   String             @id @default(cuid())
+  userId               String             @unique
+  user                 User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  stripeSubscriptionId String             @unique
+  planId               String
+  interval             BillingInterval
+  status               SubscriptionStatus
+  currentPeriodStart   DateTime
+  currentPeriodEnd     DateTime
+  cancelAtPeriodEnd    Boolean            @default(false)
+  trialStart           DateTime?
+  trialEnd             DateTime?
+  weekAnchorAt         DateTime
+  pastDueSince         DateTime?
+  endedAt              DateTime?
+  filesDeleteAt        DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  @@map("subscription")
+}
+
+model UsagePeriod {
+  id                       String    @id @default(cuid())
+  userId                   String
+  user                     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  startsAt                 DateTime
+  endsAt                   DateTime
+  planId                   String
+  budgetMicroUsd           BigInt
+  containerReserveMicroUsd BigInt
+  usedMicroUsd             BigInt    @default(0)
+  heldMicroUsd             BigInt    @default(0)
+  lastResetAt              DateTime?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
+
+  @@unique([userId, startsAt])
+  @@index([userId, endsAt])
+  @@map("usage_period")
 }
