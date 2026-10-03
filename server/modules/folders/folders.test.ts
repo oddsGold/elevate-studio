@@ -55,17 +55,52 @@ describe("folders", () => {
     expect((await listProjects(user.id, northwind.id)).map((p) => p.name)).toEqual(["B"]);
   });
 
-  it("deletes subfolders with the folder and keeps the projects", async () => {
+  it("deletes subfolders and every project inside them", async () => {
     const user = await createUser();
     const client = await createFolder(user.id, "Client work");
     const northwind = await createFolder(user.id, "Northwind", client.id);
-    const project = await createProject(user.id, "Teaser", northwind.id);
+    const teaser = await createFolder(user.id, "Teaser", northwind.id);
+    const other = await createFolder(user.id, "Other");
+    const inside = await Promise.all([
+      createProject(user.id, "In client", client.id),
+      createProject(user.id, "In northwind", northwind.id),
+      createProject(user.id, "In teaser", teaser.id),
+    ]);
+    const kept = await Promise.all([
+      createProject(user.id, "In other", other.id),
+      createProject(user.id, "Loose"),
+    ]);
 
     await deleteFolder(user.id, client.id);
 
-    expect(await prisma.folder.count({ where: { ownerId: user.id } })).toBe(0);
-    const row = await prisma.project.findUniqueOrThrow({ where: { id: project.id } });
-    expect(row).toMatchObject({ folderId: null, deletedAt: null });
+    expect((await listFolders(user.id)).map((f) => f.name)).toEqual(["Other"]);
+    const rows = await prisma.project.findMany({ where: { ownerId: user.id } });
+    const deleted = rows.filter((row) => row.deletedAt).map((row) => row.id);
+    expect(deleted.sort()).toEqual(inside.map((p) => p.id).sort());
+    expect((await listProjects(user.id)).map((p) => p.id).sort()).toEqual(
+      kept.map((p) => p.id).sort(),
+    );
+  });
+
+  it("allows at most three levels of folders", async () => {
+    const user = await createUser();
+    const first = await createFolder(user.id, "1");
+    const second = await createFolder(user.id, "2", first.id);
+    const third = await createFolder(user.id, "3", second.id);
+
+    expect(await statusOf(createFolder(user.id, "4", third.id))).toBe(400);
+    expect(await statusOf(createFolder(user.id, "2b", first.id))).toBeNull();
+    expect(await prisma.folder.count({ where: { parentId: third.id } })).toBe(0);
+  });
+
+  it("sums the media size of projects directly in a folder", async () => {
+    const user = await createUser();
+    const folder = await createFolder(user.id, "Media");
+    const a = await createProject(user.id, "A", folder.id);
+    await createProject(user.id, "B", folder.id);
+    await prisma.project.update({ where: { id: a.id }, data: { sizeBytes: 5_000_000n } });
+
+    expect(await listFolders(user.id)).toMatchObject([{ projectCount: 2, sizeBytes: 5_000_000 }]);
   });
 
   it("keeps other people's folders out of reach", async () => {

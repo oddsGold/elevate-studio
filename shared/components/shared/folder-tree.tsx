@@ -5,7 +5,14 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState, useTransition } from "react";
 import { createFolderAction, deleteFolderAction, renameFolderAction } from "@/app/actions/folders";
-import { flattenFolders, type FolderItem, type FolderRow } from "@/shared/lib/folder-tree";
+import {
+  descendantsOf,
+  flattenFolders,
+  folderDeleteMessage,
+  type FolderItem,
+  type FolderRow,
+} from "@/shared/lib/folder-tree";
+import { MAX_FOLDER_DEPTH } from "@/shared/schemas/folder";
 import { cn } from "@/shared/lib/utils";
 import { ConfirmDialog } from "./confirm-dialog";
 import { ItemMenu } from "./item-menu";
@@ -27,15 +34,6 @@ function draftPosition(rows: FolderRow[], parentId: string | null) {
   return { index, depth: rows[start].depth + 1 };
 }
 
-function descendantsOf(rows: FolderRow[], id: string) {
-  const start = rows.findIndex((row) => row.id === id);
-  const result: string[] = [];
-  for (let i = start + 1; i < rows.length && rows[i].depth > rows[start].depth; i++) {
-    result.push(rows[i].id);
-  }
-  return result;
-}
-
 export function FolderTree({ folders, totalProjects }: Props) {
   const router = useRouter();
   const pathname = usePathname();
@@ -50,6 +48,8 @@ export function FolderTree({ folders, totalProjects }: Props) {
 
   const rows = flattenFolders(folders);
   const draft = draftParent === undefined ? null : draftPosition(rows, draftParent);
+  const activeDepth = rows.find((row) => row.id === activeId)?.depth;
+  const canCreate = activeDepth === undefined || activeDepth < MAX_FOLDER_DEPTH - 1;
 
   function create(name: string) {
     const parentId = draftParent ?? null;
@@ -73,7 +73,7 @@ export function FolderTree({ folders, totalProjects }: Props) {
 
   function confirmDelete() {
     if (!deleting) return;
-    const removed = [deleting.id, ...descendantsOf(rows, deleting.id)];
+    const removed = [deleting.id, ...descendantsOf(rows, deleting.id).map((row) => row.id)];
     const id = deleting.id;
     setDeleting(null);
     setError(null);
@@ -139,19 +139,21 @@ export function FolderTree({ folders, totalProjects }: Props) {
   );
   if (draft && draftRow) items.splice(draft.index, 0, draftRow);
 
-  const hasSubfolders = deleting ? descendantsOf(rows, deleting.id).length > 0 : false;
-
   return (
     <div className="flex flex-col">
       <div className="text-muted font-strong flex h-8 items-center px-2">
         <span className="flex-1">Folders</span>
         <button
           type="button"
-          title="New folder"
+          title={
+            canCreate
+              ? "New folder"
+              : `Folders can be nested at most ${MAX_FOLDER_DEPTH} levels deep`
+          }
           aria-label="New folder"
-          disabled={pending}
+          disabled={pending || !canCreate}
           onClick={() => setDraftParent(activeId)}
-          className="hover:bg-raised-hover rounded-ui -mr-1 flex size-6 items-center justify-center"
+          className="hover:bg-raised-hover rounded-ui -mr-1 flex size-6 items-center justify-center disabled:opacity-60"
         >
           <Plus className="size-4" />
         </button>
@@ -181,11 +183,7 @@ export function FolderTree({ folders, totalProjects }: Props) {
       {deleting && (
         <ConfirmDialog
           title={`Delete folder “${deleting.name}”?`}
-          message={
-            hasSubfolders
-              ? "Its subfolders will be deleted too. Projects inside will stay in All projects."
-              : "Projects inside will stay in All projects."
-          }
+          message={folderDeleteMessage(rows, deleting.id)}
           pending={pending}
           onConfirm={confirmDelete}
           onCancel={cancelDelete}
