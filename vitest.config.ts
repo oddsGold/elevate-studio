@@ -10,6 +10,10 @@ if (process.env.DATABASE_URL) {
   process.env.DATABASE_URL = url.toString();
 }
 
+if (process.env.R2_BUCKET && !process.env.R2_BUCKET.endsWith("-test")) {
+  process.env.R2_BUCKET = `${process.env.R2_BUCKET}-test`;
+}
+
 export default defineConfig({
   resolve: {
     alias: {

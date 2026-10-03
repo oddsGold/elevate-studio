@@ -34,9 +34,20 @@ jobs:
       DATABASE_URL: postgresql://elevate:elevate@localhost:5432/elevate
       BETTER_AUTH_SECRET: ci-only-secret-not-used-anywhere-else-0000
       BETTER_AUTH_URL: http://localhost:3000
+      R2_ENDPOINT: http://localhost:9000
+      R2_ACCESS_KEY_ID: elevate
+      R2_SECRET_ACCESS_KEY: elevate-secret
+      R2_BUCKET: elevate
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: Start storage
+        run: |
+          docker run -d --name storage -p 9000:8333 \
+            -e AWS_ACCESS_KEY_ID="$R2_ACCESS_KEY_ID" -e AWS_SECRET_ACCESS_KEY="$R2_SECRET_ACCESS_KEY" \
+            chrislusf/seaweedfs:4.48 mini -dir=/data
+          timeout 60 sh -c 'until curl -sf http://localhost:9000/healthz >/dev/null; do sleep 1; done'
 
       - uses: pnpm/action-setup@v4
 

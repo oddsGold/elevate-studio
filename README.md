@@ -12,7 +12,7 @@ Requirements: Node 22+, pnpm 10, Docker.
 ```bash
 pnpm install              # also generates the Prisma client
 cp .env.example .env      # then set BETTER_AUTH_SECRET: openssl rand -base64 32
-pnpm db:up                # local PostgreSQL on port 5433
+pnpm db:up                # local PostgreSQL (port 5433) and file storage (port 9000)
 pnpm db:migrate           # apply migrations
 pnpm dev                  # http://localhost:3000
 ```
@@ -26,6 +26,12 @@ Users create an account with email and password (the email has to be confirmed b
 - **Apple** works once `APPLE_CLIENT_ID` and `APPLE_CLIENT_SECRET` are set. It needs an Apple Developer account and an HTTPS domain, so it can't be tested on localhost.
 - **Captcha** (Cloudflare Turnstile) protects sign-up, the emailed sign-in link and password reset once `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set; without them it is off. It stays invisible unless Cloudflare asks the visitor to click "Verify you are human". For local development use Cloudflare's test keys: `1x00000000000000000000AA` / `1x0000000000000000000000000000000AA` always pass, and the site key `3x00000000000000000000FF` always shows the checkbox. Production needs real keys from the Cloudflare dashboard (Turnstile → Add widget).
 
+### File storage
+
+Files go to Cloudflare R2 in production. Locally `pnpm db:up` also starts [SeaweedFS](https://github.com/seaweedfs/seaweedfs), an S3-compatible server, with the bucket `elevate`; the `R2_*` values in `.env.example` already point to it. The code is the same for both, only `R2_*` changes. Browse the stored files at http://localhost:9001.
+
+Before deploying, switch to R2: create a bucket and an API token in the Cloudflare dashboard, add a CORS rule for the site's domain (methods `PUT`, `GET`, `HEAD`, exposed header `ETag` — browsers need it for multipart uploads) and a lifecycle rule that aborts incomplete multipart uploads, set `R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com` and the other `R2_*` values, and run `pnpm test` against it once.
+
 ## Scripts
 
 | Script                             | What it does                                                                       |
@@ -33,13 +39,13 @@ Users create an account with email and password (the email has to be confirmed b
 | `pnpm dev` / `build` / `start`     | Next.js dev server / production build / production server                          |
 | `pnpm lint` · `typecheck` · `test` | ESLint · TypeScript · Vitest                                                       |
 | `pnpm format` · `format:check`     | Prettier                                                                           |
-| `pnpm db:up` · `db:down`           | start / stop local PostgreSQL (Docker)                                             |
+| `pnpm db:up` · `db:down`           | start / stop local PostgreSQL and file storage (Docker)                            |
 | `pnpm db:migrate`                  | create and apply a migration after editing `prisma/schema.prisma`                  |
 | `pnpm db:deploy`                   | apply existing migrations (CI, production)                                         |
 | `pnpm db:studio`                   | browse the database                                                                |
 | `pnpm auth:generate`               | regenerate Better Auth models in the Prisma schema after changing `server/auth.ts` |
 
-Tests that touch the database need `pnpm db:up`. They run against a separate `<database>_test` database (created and migrated automatically from `DATABASE_URL`) and wipe it between tests, so your development data is never touched.
+Tests need `pnpm db:up`. They run against a separate `<database>_test` database (created and migrated automatically from `DATABASE_URL`) and wipe it between tests, and against a separate `<bucket>-test` bucket, so your development data is never touched.
 
 ## Project structure
 
