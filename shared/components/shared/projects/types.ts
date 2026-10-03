@@ -3,4 +3,5 @@ export type ProjectSummary = {
   name: string;
   updatedAt: string;
   sizeBytes: number;
+  durationMs: number | null;
 };

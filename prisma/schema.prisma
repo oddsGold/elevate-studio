@@ -154,6 +154,7 @@ model Project {
   dataRevision  Int       @default(0)
   dataSizeBytes Int       @default(0)
   sizeBytes     BigInt    @default(0)
+  durationMs    Int?
   folderId      String?
   folder        Folder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
   lastOpenedAt  DateTime?

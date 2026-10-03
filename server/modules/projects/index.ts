@@ -4,7 +4,11 @@ import { notFound } from "@/server/http/errors";
 import { assertCanCreate, getAccess } from "@/server/modules/access";
 import { requireOwnedFolder } from "@/server/modules/folders";
 import { folderNameSchema } from "@/shared/schemas/folder";
-import { projectNameSchema } from "@/shared/schemas/project";
+import {
+  projectMetadataSchema,
+  projectNameSchema,
+  type ProjectMetadata,
+} from "@/shared/schemas/project";
 
 export async function listProjects(userId: string, folderId?: string) {
   return prisma.project.findMany({
@@ -48,6 +52,32 @@ export async function renameProject(userId: string, projectId: string, name: str
     where: { id: project.id },
     data: { name: projectNameSchema.parse(name) },
   });
+}
+
+export async function listRecentProjects(userId: string) {
+  return prisma.project.findMany({
+    where: { ownerId: userId, deletedAt: null },
+    orderBy: [{ lastOpenedAt: { sort: "desc", nulls: "last" } }, { updatedAt: "desc" }],
+  });
+}
+
+export async function openProject(userId: string, projectId: string) {
+  const project = await requireOwnedProject(userId, projectId);
+  return prisma.project.update({
+    where: { id: project.id },
+    data: { lastOpenedAt: new Date(), updatedAt: project.updatedAt },
+  });
+}
+
+export async function updateProjectMetadata(
+  userId: string,
+  projectId: string,
+  metadata: ProjectMetadata,
+) {
+  const project = await requireOwnedProject(userId, projectId);
+  const { name, durationMs } = projectMetadataSchema.parse(metadata);
+  if (name === undefined && durationMs === undefined) return project;
+  return prisma.project.update({ where: { id: project.id }, data: { name, durationMs } });
 }
 
 export async function deleteProject(userId: string, projectId: string) {

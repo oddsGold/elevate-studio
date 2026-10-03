@@ -24,3 +24,14 @@ export function formatBytes(bytes: number) {
   if (bytes >= MB) return `${Math.round(bytes / MB)} MB`;
   return `${Math.round(bytes / KB)} KB`;
 }
+
+export function formatDuration(ms: number | null) {
+  if (ms === null) return "—";
+  const total = Math.floor(ms / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  return hours
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`
+    : `${minutes}:${seconds}`;
+}

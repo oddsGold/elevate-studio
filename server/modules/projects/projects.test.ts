@@ -6,8 +6,11 @@ import {
   createProject,
   deleteProject,
   listProjects,
+  listRecentProjects,
+  openProject,
   renameProject,
   requireOwnedProject,
+  updateProjectMetadata,
 } from "./index";
 
 const billing = vi.hoisted(() => ({ enabled: false }));
@@ -95,6 +98,51 @@ describe("projects", () => {
     await deleteProject(user.id, project.id);
     const row = await prisma.project.findUniqueOrThrow({ where: { id: project.id } });
     expect(row.deletedAt).toBeInstanceOf(Date);
+  });
+
+  it("lists recently opened projects first, then the rest by last change", async () => {
+    const [me, other] = await Promise.all([createUser(), createUser()]);
+    const a = await createProject(me.id, "A");
+    const b = await createProject(me.id, "B");
+    const c = await createProject(me.id, "C");
+    await createProject(other.id, "Not mine");
+    await openProject(me.id, a.id);
+    await openProject(me.id, b.id);
+
+    expect((await listRecentProjects(me.id)).map((p) => p.id)).toEqual([b.id, a.id, c.id]);
+  });
+
+  it("records the opening without changing the modified date", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Opened");
+    const opened = await openProject(user.id, project.id);
+    expect(opened.lastOpenedAt).toBeInstanceOf(Date);
+    expect(opened.updatedAt).toEqual(project.updatedAt);
+  });
+
+  it("updates the name and duration from the editor", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Before");
+
+    const updated = await updateProjectMetadata(user.id, project.id, {
+      name: " After ",
+      durationMs: 65_000.4,
+    });
+    expect(updated).toMatchObject({ name: "After", durationMs: 65_000 });
+
+    const unchanged = await updateProjectMetadata(user.id, project.id, {});
+    expect(unchanged).toMatchObject({ name: "After", durationMs: 65_000 });
+
+    await expect(updateProjectMetadata(user.id, project.id, { durationMs: -1 })).rejects.toThrow();
+  });
+
+  it("hides other people's projects from the editor functions", async () => {
+    const [me, other] = await Promise.all([createUser(), createUser()]);
+    const theirs = await createProject(other.id, "Theirs");
+    expect(await statusOf(openProject(me.id, theirs.id))).toMatchObject({ status: 404 });
+    expect(
+      await statusOf(updateProjectMetadata(me.id, theirs.id, { name: "Hacked" })),
+    ).toMatchObject({ status: 404 });
   });
 
   describe("with billing enabled", () => {

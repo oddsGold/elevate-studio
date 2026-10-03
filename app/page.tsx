@@ -41,6 +41,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
               name: project.name,
               updatedAt: project.updatedAt.toISOString(),
               sizeBytes: Number(project.sizeBytes),
+              durationMs: project.durationMs,
             }))}
             folder={folder && { id: folder.id, name: folder.name }}
             folders={folders}

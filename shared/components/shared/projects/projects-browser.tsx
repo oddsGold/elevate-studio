@@ -10,7 +10,7 @@ import {
   renameProjectAction,
 } from "@/app/actions/projects";
 import type { FolderItem } from "@/shared/lib/folder-tree";
-import { formatBytes, formatRelativeDate } from "@/shared/lib/format";
+import { formatBytes, formatDuration, formatRelativeDate } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
 import { ConfirmDialog } from "../confirm-dialog";
 import { ItemMenu } from "../item-menu";
@@ -297,7 +297,7 @@ export function ProjectsBrowser({ projects, folder, folders, renameId }: Props) 
                   {checkbox(selected, "top-[7px] left-[18px]")}
                 </div>
                 <div className="flex min-w-0">{nameCell(project)}</div>
-                <span className="text-muted">—</span>
+                <span className="text-muted">{formatDuration(project.durationMs)}</span>
                 <span className="text-muted">—</span>
                 <span className="text-muted">{formatBytes(project.sizeBytes)}</span>
                 {date(project)}

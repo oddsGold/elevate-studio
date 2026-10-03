@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatRelativeDate } from "./format";
+import { formatBytes, formatDuration, formatRelativeDate } from "./format";
 
 describe("formatRelativeDate", () => {
   const now = new Date(2026, 9, 1, 9, 30);
@@ -24,5 +24,18 @@ describe("formatBytes", () => {
     [1_000_000_000_000, "1000.0 GB"],
   ])("formats %d bytes as %s", (bytes, expected) => {
     expect(formatBytes(bytes)).toBe(expected);
+  });
+});
+
+describe("formatDuration", () => {
+  it.each([
+    [null, "—"],
+    [0, "0:00"],
+    [999, "0:00"],
+    [65_000, "1:05"],
+    [3_599_999, "59:59"],
+    [3_723_000, "1:02:03"],
+  ])("formats %s as %s", (ms, expected) => {
+    expect(formatDuration(ms)).toBe(expected);
   });
 });
