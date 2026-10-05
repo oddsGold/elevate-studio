@@ -4,6 +4,7 @@ import {
   assetSourceKey,
   fileExtension,
   projectDataKey,
+  projectDataRevision,
   projectPrefix,
   userPrefix,
 } from "./keys";
@@ -35,7 +36,7 @@ describe("storage keys", () => {
     expect(assetDerivedKey("user_1", "proj1", "asset1", "proxy.mp4")).toBe(
       "u/user_1/p/proj1/assets/asset1/proxy.mp4",
     );
-    expect(projectDataKey("user_1", "proj1", 7)).toBe("u/user_1/p/proj1/data/7.json");
+    expect(projectDataKey("user_1", "proj1", 7, "k3x9")).toBe("u/user_1/p/proj1/data/7-k3x9.json");
   });
 
   it("rejects ids that could escape their prefix", () => {
@@ -53,7 +54,34 @@ describe("storage keys", () => {
 
   it("rejects invalid revisions", () => {
     for (const bad of [-1, 1.5, Number.NaN]) {
-      expect(() => projectDataKey("u1", "p1", bad)).toThrow();
+      expect(() => projectDataKey("u1", "p1", bad, "a1")).toThrow();
+    }
+  });
+
+  it("rejects unsafe data suffixes", () => {
+    for (const bad of ["", "A1", "a/b", "a.b", "x".repeat(33)]) {
+      expect(() => projectDataKey("u1", "p1", 1, bad)).toThrow();
+    }
+  });
+});
+
+describe("projectDataRevision", () => {
+  it("reads the revision from a data key of the same project", () => {
+    expect(projectDataRevision("u1", "p1", projectDataKey("u1", "p1", 12, "abc"))).toBe(12);
+    expect(projectDataRevision("u1", "p1", "u/u1/p/p1/data/0-x.json")).toBe(0);
+  });
+
+  it("ignores keys of other projects and malformed names", () => {
+    for (const key of [
+      "u/u1/p/p2/data/1-abc.json",
+      "u/u2/p/p1/data/1-abc.json",
+      "u/u1/p/p1/data/1.json",
+      "u/u1/p/p1/data/01-abc.json",
+      "u/u1/p/p1/data/1-abc.json/x",
+      "u/u1/p/p1/data/../1-abc.json",
+      "u/u1/p/p1/assets/a1/source.mp4",
+    ]) {
+      expect(projectDataRevision("u1", "p1", key)).toBeNull();
     }
   });
 });

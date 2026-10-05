@@ -4,4 +4,5 @@ export type ProjectSummary = {
   updatedAt: string;
   sizeBytes: number;
   durationMs: number | null;
+  clipCount: number | null;
 };

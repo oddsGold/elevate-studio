@@ -21,6 +21,8 @@ export const paymentRequired = (message = "Payment required", details?: Record<s
 export const notFound = (what = "Resource") => new ApiError(404, `${what} not found`);
 export const conflict = (message = "Conflict", details?: Record<string, unknown>) =>
   new ApiError(409, message, details);
+export const unprocessable = (message = "Unprocessable", details?: Record<string, unknown>) =>
+  new ApiError(422, message, details);
 export const payloadTooLarge = (message = "Payload too large", details?: Record<string, unknown>) =>
   new ApiError(413, message, details);
 

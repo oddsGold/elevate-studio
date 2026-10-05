@@ -2,7 +2,10 @@ import { NextRequest } from "next/server";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
 import { createProject, deleteProject } from "@/server/modules/projects";
+import { deleteObjects } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
+import { POST as completeData } from "./[id]/data/complete/route";
+import { POST as presignData } from "./[id]/data/presign/route";
 import { GET as getProject, PATCH as patchProject } from "./[id]/route";
 import { GET as listProjects, POST as createProjectRoute } from "./route";
 
@@ -37,7 +40,10 @@ beforeEach(async () => {
   await resetDatabase();
 });
 
+const uploaded: string[] = [];
+
 afterAll(async () => {
+  await deleteObjects(uploaded);
   await prisma.$disconnect();
 });
 
@@ -48,6 +54,11 @@ describe("editor projects API", () => {
       createProjectRoute(request("/api/editor/projects", { method: "POST", body: {} }), noParams),
       getProject(request("/api/editor/projects/x"), withId("x")),
       patchProject(request("/api/editor/projects/x", { method: "PATCH", body: {} }), withId("x")),
+      presignData(request("/api/editor/projects/x/data/presign", { method: "POST" }), withId("x")),
+      completeData(
+        request("/api/editor/projects/x/data/complete", { method: "POST" }),
+        withId("x"),
+      ),
     ]);
     for (const response of responses) {
       expect(response.status).toBe(401);
@@ -72,6 +83,7 @@ describe("editor projects API", () => {
       taskId: null,
       resultFieldName: null,
       projectDataR2Key: null,
+      dataRevision: 0,
       schemaVersion: null,
       summaryFingerprint: null,
       posterR2Key: null,
@@ -177,5 +189,69 @@ describe("editor projects API", () => {
     expect((await prisma.project.findUniqueOrThrow({ where: { id: theirs.id } })).name).toBe(
       "Theirs",
     );
+  });
+
+  it("saves project data and serves it on the next open", async () => {
+    const user = await signIn();
+    const project = await createProject(user.id, "Promo");
+    const base = `/api/editor/projects/${project.id}`;
+
+    const presigned = await presignData(
+      request(`${base}/data/presign`, { method: "POST", body: { baseRevision: 0 } }),
+      withId(project.id),
+    );
+    expect(presigned.status).toBe(200);
+    const { url, r2Key } = await presigned.json();
+    uploaded.push(r2Key);
+
+    const data = { schemaVersion: 12, project: { id: project.id, name: "Promo" } };
+    const put = await fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    expect(put.status).toBe(200);
+
+    const completed = await completeData(
+      request(`${base}/data/complete`, {
+        method: "POST",
+        body: { r2Key, baseRevision: 0, schemaVersion: 12, durationMs: 4000, clipCount: 2 },
+      }),
+      withId(project.id),
+    );
+    expect(completed.status).toBe(200);
+    expect((await completed.json()).project).toMatchObject({
+      projectDataR2Key: r2Key,
+      dataRevision: 1,
+      schemaVersion: 12,
+      durationMs: 4000,
+    });
+
+    const opened = await (await getProject(request(base), withId(project.id))).json();
+    expect(await (await fetch(opened.projectDataUrl)).json()).toEqual(data);
+
+    const stale = await presignData(
+      request(`${base}/data/presign`, { method: "POST", body: { baseRevision: 0 } }),
+      withId(project.id),
+    );
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toMatchObject({ code: "REVISION_CONFLICT", currentRevision: 1 });
+  });
+
+  it("answers 400 when the revision is missing", async () => {
+    const user = await signIn();
+    const project = await createProject(user.id, "Promo");
+    const base = `/api/editor/projects/${project.id}`;
+
+    const presigned = await presignData(
+      request(`${base}/data/presign`, { method: "POST" }),
+      withId(project.id),
+    );
+    const completed = await completeData(
+      request(`${base}/data/complete`, { method: "POST", body: { r2Key: "x" } }),
+      withId(project.id),
+    );
+    expect(presigned.status).toBe(400);
+    expect(completed.status).toBe(400);
   });
 });

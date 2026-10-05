@@ -17,8 +17,8 @@ import { ItemMenu } from "../item-menu";
 import { NameInput } from "../name-input";
 import { SelectionBar } from "./selection-bar";
 import type { ProjectSummary } from "./types";
+import { rememberProjectsView, type ProjectsView } from "./view";
 
-type View = "grid" | "list";
 type Change = { type: "rename"; id: string; name: string } | { type: "remove"; ids: string[] };
 
 type Props = {
@@ -26,6 +26,7 @@ type Props = {
   folder: { id: string; name: string } | null;
   folders: FolderItem[];
   renameId?: string;
+  initialView: ProjectsView;
 };
 
 function applyChange(projects: ProjectSummary[], change: Change) {
@@ -47,9 +48,9 @@ function deleteWording(projects: ProjectSummary[]) {
   };
 }
 
-export function ProjectsBrowser({ projects, folder, folders, renameId }: Props) {
+export function ProjectsBrowser({ projects, folder, folders, renameId, initialView }: Props) {
   const router = useRouter();
-  const [view, setView] = useState<View>("grid");
+  const [view, setView] = useState(initialView);
   const [filter, setFilter] = useState("");
   const [renaming, setRenaming] = useState<string | null>(renameId ?? null);
   const [deleting, setDeleting] = useState<ProjectSummary[] | null>(null);
@@ -214,7 +215,10 @@ export function ProjectsBrowser({ projects, folder, folders, renameId }: Props) 
               title={label}
               aria-label={label}
               aria-pressed={view === mode}
-              onClick={() => setView(mode)}
+              onClick={() => {
+                setView(mode);
+                rememberProjectsView(mode);
+              }}
               className={cn(
                 "rounded-ui flex size-6 items-center justify-center",
                 view === mode ? "bg-raised-hover text-foreground" : "text-muted",
@@ -298,7 +302,7 @@ export function ProjectsBrowser({ projects, folder, folders, renameId }: Props) 
                 </div>
                 <div className="flex min-w-0">{nameCell(project)}</div>
                 <span className="text-muted">{formatDuration(project.durationMs)}</span>
-                <span className="text-muted">—</span>
+                <span className="text-muted">{project.clipCount ?? "—"}</span>
                 <span className="text-muted">{formatBytes(project.sizeBytes)}</span>
                 {date(project)}
                 {menu(project)}

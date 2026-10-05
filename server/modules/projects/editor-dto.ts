@@ -8,6 +8,7 @@ export type EditorProjectDTO = {
   taskId: null;
   resultFieldName: null;
   projectDataR2Key: string | null;
+  dataRevision: number;
   schemaVersion: number | null;
   summaryFingerprint: null;
   posterR2Key: string | null;
@@ -27,7 +28,8 @@ export function toEditorProjectDTO(project: Project): EditorProjectDTO {
     taskId: null,
     resultFieldName: null,
     projectDataR2Key: project.dataKey,
-    schemaVersion: null,
+    dataRevision: project.dataRevision,
+    schemaVersion: project.schemaVersion,
     summaryFingerprint: null,
     posterR2Key: project.thumbKey,
     durationMs: project.durationMs,

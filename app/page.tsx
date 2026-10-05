@@ -1,3 +1,4 @@
+import { cookies } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ApiError } from "@/server/http/errors";
@@ -7,6 +8,7 @@ import { getSession } from "@/server/session";
 import { AppShell, SiteHeader } from "@/shared/components/shared";
 import { ProjectsBrowser } from "@/shared/components/shared/projects/projects-browser";
 import { PromptBox } from "@/shared/components/shared/projects/prompt-box";
+import { parseProjectsView, PROJECTS_VIEW_COOKIE } from "@/shared/components/shared/projects/view";
 
 export default async function HomePage({ searchParams }: PageProps<"/">) {
   const session = await getSession();
@@ -21,10 +23,11 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
           throw err;
         })
       : null;
-    const [projects, projectCount, folders] = await Promise.all([
+    const [projects, projectCount, folders, cookieStore] = await Promise.all([
       listProjects(userId, folder?.id),
       countProjects(userId),
       listFolders(userId),
+      cookies(),
     ]);
 
     return (
@@ -42,10 +45,12 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
               updatedAt: project.updatedAt.toISOString(),
               sizeBytes: Number(project.sizeBytes),
               durationMs: project.durationMs,
+              clipCount: project.clipCount,
             }))}
             folder={folder && { id: folder.id, name: folder.name }}
             folders={folders}
             renameId={typeof rename === "string" ? rename : undefined}
+            initialView={parseProjectsView(cookieStore.get(PROJECTS_VIEW_COOKIE)?.value)}
           />
         </main>
       </AppShell>

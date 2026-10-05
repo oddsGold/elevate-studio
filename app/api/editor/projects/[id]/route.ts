@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { authedRoute } from "@/server/http/route";
 import { openProject, updateProjectMetadata } from "@/server/modules/projects";
+import { projectDataUrl } from "@/server/modules/projects/data";
 import { toEditorProjectDTO } from "@/server/modules/projects/editor-dto";
 
 type Params = { id: string };
@@ -10,7 +11,7 @@ export const GET = authedRoute<Params>(async (_req, { params, session }) => {
   const project = await openProject(session.user.id, id);
   return NextResponse.json({
     project: toEditorProjectDTO(project),
-    projectDataUrl: null,
+    projectDataUrl: await projectDataUrl(project),
     exportDownloadUrl: null,
   });
 });

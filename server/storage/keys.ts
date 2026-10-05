@@ -43,9 +43,31 @@ export function assetDerivedKey(userId: string, projectId: string, assetId: stri
   return `${assetPrefix(userId, projectId, assetId)}${name}`;
 }
 
-export function projectDataKey(userId: string, projectId: string, revision: number) {
+const DATA_SUFFIX = /^[a-z0-9]{1,32}$/;
+const DATA_FILE = /^(0|[1-9][0-9]{0,8})-([a-z0-9]{1,32})\.json$/;
+
+export function projectDataPrefix(userId: string, projectId: string) {
+  return `${projectPrefix(userId, projectId)}data/`;
+}
+
+export function projectDataKey(
+  userId: string,
+  projectId: string,
+  revision: number,
+  suffix: string,
+) {
   if (!Number.isSafeInteger(revision) || revision < 0) {
     throw new Error(`Invalid project revision: ${revision}`);
   }
-  return `${projectPrefix(userId, projectId)}data/${revision}.json`;
+  if (!DATA_SUFFIX.test(suffix)) {
+    throw new Error(`Invalid project data suffix: ${JSON.stringify(suffix)}`);
+  }
+  return `${projectDataPrefix(userId, projectId)}${revision}-${suffix}.json`;
+}
+
+export function projectDataRevision(userId: string, projectId: string, key: string) {
+  const prefix = projectDataPrefix(userId, projectId);
+  if (!key.startsWith(prefix)) return null;
+  const match = DATA_FILE.exec(key.slice(prefix.length));
+  return match ? Number(match[1]) : null;
 }

@@ -153,8 +153,10 @@ model Project {
   dataKey       String?
   dataRevision  Int       @default(0)
   dataSizeBytes Int       @default(0)
+  schemaVersion Int?
   sizeBytes     BigInt    @default(0)
   durationMs    Int?
+  clipCount     Int?
   folderId      String?
   folder        Folder?   @relation(fields: [folderId], references: [id], onDelete: SetNull)
   lastOpenedAt  DateTime?
