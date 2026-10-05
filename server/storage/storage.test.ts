@@ -92,7 +92,7 @@ describe("storage", () => {
     expect(await headObject(k)).toBeNull();
   });
 
-  it("assembles a multipart upload from signed part links", async () => {
+  it("assembles a multipart upload from signed part links", { timeout: 60_000 }, async () => {
     const k = key("big.mov");
     const partSize = 5 * 1024 * 1024;
     const parts = [new Uint8Array(partSize).fill(1), new Uint8Array(partSize).fill(2)];

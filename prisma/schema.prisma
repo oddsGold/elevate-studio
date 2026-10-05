@@ -25,6 +25,9 @@ model User {
   projects         Project[]
   folders          Folder[]
   editSessions     EditSession[]
+  assets           Asset[]       @relation("AssetOwner")
+  uploadedAssets   Asset[]       @relation("AssetUploader")
+  uploads          Upload[]
 
   @@unique([email])
   @@map("user")
@@ -165,6 +168,7 @@ model Project {
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
   editSessions  EditSession[]
+  assets        Asset[]
 
   @@index([ownerId, deletedAt, updatedAt])
   @@index([folderId])
@@ -201,4 +205,72 @@ model EditSession {
   @@index([projectId, lastSeenAt])
   @@index([userId])
   @@map("edit_session")
+}
+
+enum AssetKind {
+  VIDEO
+  AUDIO
+  IMAGE
+  FONT
+  LUT
+}
+
+enum AssetStatus {
+  UPLOADING
+  PROCESSING
+  READY
+  FAILED
+}
+
+model Asset {
+  id           String      @id @default(cuid())
+  projectId    String
+  project      Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  ownerId      String
+  owner        User        @relation("AssetOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  uploadedById String
+  uploadedBy   User        @relation("AssetUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
+  kind         AssetKind
+  originalName String
+  mimeType     String
+  sizeBytes    BigInt
+  sourceKey    String
+  status       AssetStatus @default(UPLOADING)
+  tags         String[]    @default([])
+  deletedAt    DateTime?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  upload       Upload?
+
+  @@index([projectId, deletedAt])
+  @@index([ownerId])
+  @@index([uploadedById])
+  @@map("asset")
+}
+
+enum UploadStatus {
+  PENDING
+  COMPLETED
+  ABORTED
+  FAILED
+  EXPIRED
+}
+
+model Upload {
+  id         String       @id @default(cuid())
+  userId     String
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  assetId    String       @unique
+  asset      Asset        @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  r2Key      String
+  r2UploadId String?
+  sizeBytes  BigInt
+  partCount  Int?
+  status     UploadStatus @default(PENDING)
+  expiresAt  DateTime
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@index([userId, status])
+  @@map("upload")
 }
