@@ -7,6 +7,7 @@ import { createUser, resetDatabase } from "@/test/db";
 import { POST as completeData } from "./[id]/data/complete/route";
 import { POST as presignData } from "./[id]/data/presign/route";
 import { GET as getProject, PATCH as patchProject } from "./[id]/route";
+import { DELETE as leaveSession, POST as touchSession } from "./[id]/session/route";
 import { GET as listProjects, POST as createProjectRoute } from "./route";
 
 const auth = vi.hoisted(() => ({ userId: null as string | null }));
@@ -59,6 +60,8 @@ describe("editor projects API", () => {
         request("/api/editor/projects/x/data/complete", { method: "POST" }),
         withId("x"),
       ),
+      touchSession(request("/api/editor/projects/x/session", { method: "POST" }), withId("x")),
+      leaveSession(request("/api/editor/projects/x/session", { method: "DELETE" }), withId("x")),
     ]);
     for (const response of responses) {
       expect(response.status).toBe(401);
@@ -253,5 +256,35 @@ describe("editor projects API", () => {
     );
     expect(presigned.status).toBe(400);
     expect(completed.status).toBe(400);
+  });
+
+  it("tells a tab when the project is open in another one", async () => {
+    const user = await signIn();
+    const project = await createProject(user.id, "Promo");
+    const path = `/api/editor/projects/${project.id}/session`;
+    const touch = (sessionId: string) =>
+      touchSession(request(path, { method: "POST", body: { sessionId } }), withId(project.id));
+
+    expect(await (await touch("tab-a")).json()).toEqual({ othersActive: false, otherCount: 0 });
+    expect(await (await touch("tab-b")).json()).toEqual({ othersActive: true, otherCount: 1 });
+
+    const left = await leaveSession(
+      request(path, { method: "DELETE", body: { sessionId: "tab-a" } }),
+      withId(project.id),
+    );
+    expect(left.status).toBe(200);
+    expect(await left.json()).toEqual({ ok: true });
+    expect(await (await touch("tab-b")).json()).toEqual({ othersActive: false, otherCount: 0 });
+
+    const missing = await touchSession(request(path, { method: "POST" }), withId(project.id));
+    expect(missing.status).toBe(400);
+    const theirs = await touchSession(
+      request("/api/editor/projects/missing/session", {
+        method: "POST",
+        body: { sessionId: "tab-a" },
+      }),
+      withId("missing"),
+    );
+    expect(theirs.status).toBe(404);
   });
 });
