@@ -4,6 +4,7 @@ import { prisma } from "@/server/db";
 import { createProject, deleteProject } from "@/server/modules/projects";
 import { deleteObjects } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
+import { GET as listAssets } from "./[id]/assets/route";
 import { POST as completeData } from "./[id]/data/complete/route";
 import { POST as presignData } from "./[id]/data/presign/route";
 import { GET as getProject, PATCH as patchProject } from "./[id]/route";
@@ -54,6 +55,7 @@ describe("editor projects API", () => {
       listProjects(request("/api/editor/projects"), noParams),
       createProjectRoute(request("/api/editor/projects", { method: "POST", body: {} }), noParams),
       getProject(request("/api/editor/projects/x"), withId("x")),
+      listAssets(request("/api/editor/projects/x/assets"), withId("x")),
       patchProject(request("/api/editor/projects/x", { method: "PATCH", body: {} }), withId("x")),
       presignData(request("/api/editor/projects/x/data/presign", { method: "POST" }), withId("x")),
       completeData(
@@ -186,12 +188,25 @@ describe("editor projects API", () => {
         request(`/api/editor/projects/${id}`, { method: "PATCH", body: { name: "Hacked" } }),
         withId(id),
       );
+      const assets = await listAssets(request(`/api/editor/projects/${id}/assets`), withId(id));
       expect(opened.status).toBe(404);
       expect(patched.status).toBe(404);
+      expect(assets.status).toBe(404);
     }
     expect((await prisma.project.findUniqueOrThrow({ where: { id: theirs.id } })).name).toBe(
       "Theirs",
     );
+  });
+
+  it("lists the project's files", async () => {
+    const user = await signIn();
+    const project = await createProject(user.id, "Promo");
+    const response = await listAssets(
+      request(`/api/editor/projects/${project.id}/assets`),
+      withId(project.id),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ assets: [] });
   });
 
   it("saves project data and serves it on the next open", async () => {
