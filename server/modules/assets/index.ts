@@ -3,6 +3,7 @@ import { prisma } from "@/server/db";
 import { notFound } from "@/server/http/errors";
 import { requireOwnedProject } from "@/server/modules/projects";
 import { DERIVED_MEDIA_CACHE_CONTROL, deleteObjects, presignGet } from "@/server/storage";
+import { assetTagsSchema } from "@/shared/schemas/asset";
 import { toEditorAssetDTO } from "./editor-dto";
 
 export const ASSET_LINK_TTL_SECONDS = 3600;
@@ -57,4 +58,20 @@ export async function deleteProjectAsset(userId: string, projectId: string, asse
   } catch (err) {
     console.error(`Failed to delete files of asset ${asset.id}:`, err);
   }
+}
+
+export async function setAssetTags(
+  userId: string,
+  projectId: string,
+  assetId: string,
+  input: unknown,
+) {
+  const { tags } = assetTagsSchema.parse(input);
+  const project = await requireOwnedProject(userId, projectId);
+  const { count } = await prisma.asset.updateMany({
+    where: { id: assetId, projectId: project.id, deletedAt: null, status: "READY" },
+    data: { tags },
+  });
+  if (count === 0) throw notFound("Asset");
+  return { id: assetId, tags };
 }

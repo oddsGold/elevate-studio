@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { ZodError } from "zod";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/server/http/errors";
 import { createProject, deleteProject } from "@/server/modules/projects";
@@ -6,7 +7,7 @@ import { completeUpload, presignUpload } from "@/server/modules/uploads";
 import { deleteObjects, headObject } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
 import { mediaFile } from "@/test/media";
-import { deleteProjectAsset, listProjectAssets } from "./index";
+import { deleteProjectAsset, listProjectAssets, setAssetTags } from "./index";
 
 const uploaded: string[] = [];
 
@@ -211,5 +212,72 @@ describe("deleteProjectAsset", () => {
     expect(await failure(deleteProjectAsset(user.id, project.id, assetId))).toMatchObject({
       status: 404,
     });
+  });
+});
+
+describe("setAssetTags", () => {
+  it("replaces the tags and shows them in the list", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Promo");
+    const clip = await upload(user.id, project.id, "Clip.mp4", "video/mp4");
+
+    expect(
+      await setAssetTags(user.id, project.id, clip.assetId, {
+        tags: [" scene:intro ", "Scene:Intro", "b-roll", ""],
+      }),
+    ).toEqual({ id: clip.assetId, tags: ["scene:intro", "b-roll"] });
+    expect((await listProjectAssets(user.id, project.id))[0].tags).toEqual([
+      "scene:intro",
+      "b-roll",
+    ]);
+
+    await setAssetTags(user.id, project.id, clip.assetId, { tags: [] });
+    expect((await listProjectAssets(user.id, project.id))[0].tags).toEqual([]);
+  });
+
+  it("keeps the tags when the body has no list", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Promo");
+    const clip = await upload(user.id, project.id, "Clip.mp4", "video/mp4");
+    await setAssetTags(user.id, project.id, clip.assetId, { tags: ["keep"] });
+
+    for (const body of [{}, { tags: "keep" }, null]) {
+      await expect(setAssetTags(user.id, project.id, clip.assetId, body)).rejects.toBeInstanceOf(
+        ZodError,
+      );
+    }
+    expect((await listProjectAssets(user.id, project.id))[0].tags).toEqual(["keep"]);
+  });
+
+  it("answers 404 for other people's, deleted and unfinished files", async () => {
+    const user = await createUser();
+    const other = await createUser();
+    const project = await createProject(user.id, "Promo");
+    const clip = await upload(user.id, project.id, "Clip.mp4", "video/mp4");
+    const removed = await upload(user.id, project.id, "Old.mp4", "video/mp4");
+    await deleteProjectAsset(user.id, project.id, removed.assetId);
+    const pending = await presignUpload(user.id, {
+      filename: "New.mp4",
+      mimeType: "video/mp4",
+      fileSize: 100,
+      targetType: "editor-asset",
+      targetId: project.id,
+    });
+    const { assetId: pendingId } = await prisma.upload.findUniqueOrThrow({
+      where: { id: pending.uploadId },
+    });
+    const body = { tags: ["x"] };
+
+    for (const [who, assetId] of [
+      [other.id, clip.assetId],
+      [user.id, removed.assetId],
+      [user.id, pendingId],
+      [user.id, "missing"],
+    ]) {
+      expect(await failure(setAssetTags(who, project.id, assetId, body))).toMatchObject({
+        status: 404,
+      });
+    }
+    expect((await listProjectAssets(user.id, project.id))[0].tags).toEqual([]);
   });
 });

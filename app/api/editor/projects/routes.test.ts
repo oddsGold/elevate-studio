@@ -4,6 +4,7 @@ import { prisma } from "@/server/db";
 import { createProject, deleteProject } from "@/server/modules/projects";
 import { deleteObjects } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
+import { PATCH as patchAssetMeta } from "./[id]/assets/[assetId]/meta/route";
 import { DELETE as deleteAsset } from "./[id]/assets/[assetId]/route";
 import { GET as listAssets } from "./[id]/assets/route";
 import { POST as completeData } from "./[id]/data/complete/route";
@@ -60,6 +61,10 @@ describe("editor projects API", () => {
       deleteAsset(request("/api/editor/projects/x/assets/y", { method: "DELETE" }), {
         params: Promise.resolve({ id: "x", assetId: "y" }),
       }),
+      patchAssetMeta(
+        request("/api/editor/projects/x/assets/y/meta", { method: "PATCH", body: { tags: [] } }),
+        { params: Promise.resolve({ id: "x", assetId: "y" }) },
+      ),
       patchProject(request("/api/editor/projects/x", { method: "PATCH", body: {} }), withId("x")),
       presignData(request("/api/editor/projects/x/data/presign", { method: "POST" }), withId("x")),
       completeData(
@@ -211,6 +216,21 @@ describe("editor projects API", () => {
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ assets: [] });
+  });
+
+  it("answers 400 for tags that are not a list and 404 for a missing file", async () => {
+    const user = await signIn();
+    const project = await createProject(user.id, "Promo");
+    const params = { params: Promise.resolve({ id: project.id, assetId: "missing" }) };
+    const path = `/api/editor/projects/${project.id}/assets/missing/meta`;
+
+    const invalid = await patchAssetMeta(request(path, { method: "PATCH", body: {} }), params);
+    expect(invalid.status).toBe(400);
+    const missing = await patchAssetMeta(
+      request(path, { method: "PATCH", body: { tags: ["a"] } }),
+      params,
+    );
+    expect(missing.status).toBe(404);
   });
 
   it("answers 404 when deleting a missing file", async () => {
