@@ -3,10 +3,10 @@ import { prisma } from "@/server/db";
 import { ApiError } from "@/server/http/errors";
 import { createProject, deleteProject } from "@/server/modules/projects";
 import { completeUpload, presignUpload } from "@/server/modules/uploads";
-import { deleteObjects } from "@/server/storage";
+import { deleteObjects, headObject } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
 import { mediaFile } from "@/test/media";
-import { listProjectAssets } from "./index";
+import { deleteProjectAsset, listProjectAssets } from "./index";
 
 const uploaded: string[] = [];
 
@@ -130,5 +130,86 @@ describe("listProjectAssets", () => {
     expect(await failure(listProjectAssets(other.id, project.id))).toMatchObject({ status: 404 });
     expect(await failure(listProjectAssets(user.id, removed.id))).toMatchObject({ status: 404 });
     expect(await listProjectAssets(user.id, project.id)).toEqual([]);
+  });
+});
+
+describe("deleteProjectAsset", () => {
+  const sizes = async (userId: string, projectId: string) => ({
+    project: (await prisma.project.findUniqueOrThrow({ where: { id: projectId } })).sizeBytes,
+    user: (await prisma.user.findUniqueOrThrow({ where: { id: userId } })).storageUsedBytes,
+  });
+
+  it("deletes the file and frees its space", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Promo");
+    const clip = await upload(user.id, project.id, "Clip.mp4", "video/mp4");
+    const logo = await upload(user.id, project.id, "Logo.png", "image/png");
+    const { sourceKey } = await prisma.asset.findUniqueOrThrow({ where: { id: clip.assetId } });
+    const total = BigInt(clip.bytes.length + logo.bytes.length);
+    expect(await sizes(user.id, project.id)).toEqual({ project: total, user: total });
+
+    await deleteProjectAsset(user.id, project.id, clip.assetId);
+
+    expect(await headObject(sourceKey)).toBeNull();
+    expect((await listProjectAssets(user.id, project.id)).map((a) => a.id)).toEqual([logo.assetId]);
+    expect(await prisma.asset.findUniqueOrThrow({ where: { id: clip.assetId } })).toMatchObject({
+      deletedAt: expect.any(Date),
+    });
+    const left = BigInt(logo.bytes.length);
+    expect(await sizes(user.id, project.id)).toEqual({ project: left, user: left });
+
+    expect(await failure(deleteProjectAsset(user.id, project.id, clip.assetId))).toMatchObject({
+      status: 404,
+    });
+    expect(await sizes(user.id, project.id)).toEqual({ project: left, user: left });
+  });
+
+  it("answers 404 for other people's files and files of another project", async () => {
+    const user = await createUser();
+    const other = await createUser();
+    const project = await createProject(user.id, "Promo");
+    const second = await createProject(user.id, "Second");
+    const clip = await upload(user.id, project.id, "Clip.mp4", "video/mp4");
+
+    for (const [who, where] of [
+      [other.id, project.id],
+      [user.id, second.id],
+      [user.id, "missing"],
+    ]) {
+      expect(await failure(deleteProjectAsset(who, where, clip.assetId))).toMatchObject({
+        status: 404,
+      });
+    }
+    expect(await failure(deleteProjectAsset(user.id, project.id, "missing"))).toMatchObject({
+      status: 404,
+    });
+
+    await deleteProject(user.id, project.id);
+    expect(await failure(deleteProjectAsset(user.id, project.id, clip.assetId))).toMatchObject({
+      status: 404,
+    });
+
+    const { sourceKey } = await prisma.asset.findUniqueOrThrow({ where: { id: clip.assetId } });
+    expect(await headObject(sourceKey)).not.toBeNull();
+    expect((await sizes(user.id, project.id)).user).toBe(BigInt(clip.bytes.length));
+  });
+
+  it("does not delete a file that is still uploading", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Promo");
+    const presigned = await presignUpload(user.id, {
+      filename: "Clip.mp4",
+      mimeType: "video/mp4",
+      fileSize: 100,
+      targetType: "editor-asset",
+      targetId: project.id,
+    });
+    const { assetId } = await prisma.upload.findUniqueOrThrow({
+      where: { id: presigned.uploadId },
+    });
+
+    expect(await failure(deleteProjectAsset(user.id, project.id, assetId))).toMatchObject({
+      status: 404,
+    });
   });
 });

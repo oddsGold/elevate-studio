@@ -4,6 +4,7 @@ import { prisma } from "@/server/db";
 import { createProject, deleteProject } from "@/server/modules/projects";
 import { deleteObjects } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
+import { DELETE as deleteAsset } from "./[id]/assets/[assetId]/route";
 import { GET as listAssets } from "./[id]/assets/route";
 import { POST as completeData } from "./[id]/data/complete/route";
 import { POST as presignData } from "./[id]/data/presign/route";
@@ -56,6 +57,9 @@ describe("editor projects API", () => {
       createProjectRoute(request("/api/editor/projects", { method: "POST", body: {} }), noParams),
       getProject(request("/api/editor/projects/x"), withId("x")),
       listAssets(request("/api/editor/projects/x/assets"), withId("x")),
+      deleteAsset(request("/api/editor/projects/x/assets/y", { method: "DELETE" }), {
+        params: Promise.resolve({ id: "x", assetId: "y" }),
+      }),
       patchProject(request("/api/editor/projects/x", { method: "PATCH", body: {} }), withId("x")),
       presignData(request("/api/editor/projects/x/data/presign", { method: "POST" }), withId("x")),
       completeData(
@@ -207,6 +211,16 @@ describe("editor projects API", () => {
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ assets: [] });
+  });
+
+  it("answers 404 when deleting a missing file", async () => {
+    const user = await signIn();
+    const project = await createProject(user.id, "Promo");
+    const response = await deleteAsset(
+      request(`/api/editor/projects/${project.id}/assets/missing`, { method: "DELETE" }),
+      { params: Promise.resolve({ id: project.id, assetId: "missing" }) },
+    );
+    expect(response.status).toBe(404);
   });
 
   it("saves project data and serves it on the next open", async () => {
