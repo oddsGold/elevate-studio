@@ -5,7 +5,11 @@ import { ApiError } from "@/server/http/errors";
 import { createProject, deleteProject } from "@/server/modules/projects";
 import { deleteObjects, headObject } from "@/server/storage";
 import { PLANS } from "@/shared/constants/plans";
-import { MAX_UPLOAD_BYTES, SINGLE_UPLOAD_MAX_BYTES } from "@/shared/schemas/upload";
+import {
+  MAX_UPLOAD_BYTES,
+  SINGLE_UPLOAD_MAX_BYTES,
+  UPLOAD_PART_BYTES,
+} from "@/shared/schemas/upload";
 import { createUser, resetDatabase } from "@/test/db";
 import { abortUpload, assetKindOf, completeUpload, presignUpload } from "./index";
 
@@ -25,6 +29,7 @@ async function presign(
     targetId: projectId,
   });
   uploaded.push(result.r2Key);
+  if (result.multipart) throw new Error("Expected a single upload");
   return result;
 }
 
@@ -200,13 +205,45 @@ describe("uploads", () => {
         presign(user.id, project.id, { filename: "a.pdf", mimeType: "application/pdf" }),
       ),
     ).toEqual({ status: 400, code: "UNSUPPORTED_FILE_TYPE" });
-    expect(
-      await failure(presign(user.id, project.id, { fileSize: SINGLE_UPLOAD_MAX_BYTES + 1 })),
-    ).toMatchObject({ status: 400, code: "MULTIPART_NOT_SUPPORTED" });
     await expect(
       presignUpload(user.id, { filename: "a.mp4", mimeType: "video/mp4", targetId: project.id }),
     ).rejects.toBeInstanceOf(ZodError);
     expect(await prisma.asset.count()).toBe(0);
+  });
+
+  it("gives out 24-hour part links for files over 100 MB", async () => {
+    const { user, project } = await setup();
+    const fileSize = SINGLE_UPLOAD_MAX_BYTES + 5 * UPLOAD_PART_BYTES + 1;
+    const result = await presignUpload(user.id, {
+      filename: "Long take.mov",
+      mimeType: "video/quicktime",
+      fileSize,
+      targetType: "editor-asset",
+      targetId: project.id,
+    });
+
+    expect(result).toEqual({
+      uploadId: expect.any(String),
+      multipart: true,
+      partUrls: expect.any(Array),
+      partSize: UPLOAD_PART_BYTES,
+      r2Key: expect.stringMatching(/\/source\.mov$/),
+      expiresAt: expect.any(String),
+    });
+    if (!result.multipart) throw new Error("Expected a multipart upload");
+    expect(result.partUrls).toHaveLength(16);
+    result.partUrls.forEach((part, i) => {
+      expect(part.partNumber).toBe(i + 1);
+      const url = new URL(part.presignedUrl);
+      expect(url.searchParams.get("partNumber")).toBe(String(i + 1));
+      expect(url.searchParams.get("X-Amz-Expires")).toBe("86400");
+    });
+    expect(Date.parse(result.expiresAt) - Date.now()).toBeGreaterThan(23 * 3600 * 1000);
+    expect(await prisma.upload.findUniqueOrThrow({ where: { id: result.uploadId } })).toMatchObject(
+      { partCount: 16, r2UploadId: expect.any(String) },
+    );
+
+    await abortUpload(user.id, { uploadId: result.uploadId });
   });
 
   it("checks the storage quota before and after the upload", async () => {

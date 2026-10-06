@@ -10,21 +10,29 @@ import {
 import { assertStorageAvailable, getAccess } from "@/server/modules/access";
 import { requireOwnedProject } from "@/server/modules/projects";
 import {
+  abortMultipartUpload,
   assetSourceKey,
+  completeMultipartUpload,
+  createMultipartUpload,
   deleteObjects,
   fileExtension,
   headObject,
   presignPut,
+  presignUploadPart,
+  storageErrorOf,
 } from "@/server/storage";
 import type { AssetKind } from "@/server/generated/prisma/client";
 import {
   MAX_UPLOAD_BYTES,
   SINGLE_UPLOAD_MAX_BYTES,
+  UPLOAD_PART_BYTES,
+  uploadCompleteSchema,
   uploadIdSchema,
   uploadPresignSchema,
 } from "@/shared/schemas/upload";
 
 export const UPLOAD_LINK_TTL_SECONDS = 3600;
+export const UPLOAD_PART_LINK_TTL_SECONDS = 24 * 3600;
 
 const LUT_MIME_TYPES = new Set(["application/octet-stream", "text/plain"]);
 
@@ -37,8 +45,13 @@ export function assetKindOf(mimeType: string, filename: string): AssetKind | nul
   return null;
 }
 
-async function discard(key: string) {
+async function discard(key: string, multipartId?: string | null) {
   try {
+    if (multipartId) {
+      await abortMultipartUpload(key, multipartId).catch((err) => {
+        if (storageErrorOf(err)?.code !== "NoSuchUpload") throw err;
+      });
+    }
     await deleteObjects([key]);
   } catch (err) {
     console.error(`Failed to delete upload ${key}:`, err);
@@ -70,14 +83,11 @@ export async function presignUpload(userId: string, input: unknown) {
 
   const project = await requireOwnedProject(userId, targetId);
   assertStorageAvailable(await getAccess(userId), BigInt(fileSize));
-  if (fileSize > SINGLE_UPLOAD_MAX_BYTES) {
-    throw badRequest("Multipart uploads are not supported yet", {
-      code: "MULTIPART_NOT_SUPPORTED",
-      maxSize: SINGLE_UPLOAD_MAX_BYTES,
-    });
-  }
 
-  const expiresAt = new Date(Date.now() + UPLOAD_LINK_TTL_SECONDS * 1000);
+  const multipart = fileSize > SINGLE_UPLOAD_MAX_BYTES;
+  const partCount = multipart ? Math.ceil(fileSize / UPLOAD_PART_BYTES) : null;
+  const linkTtl = multipart ? UPLOAD_PART_LINK_TTL_SECONDS : UPLOAD_LINK_TTL_SECONDS;
+  const expiresAt = new Date(Date.now() + linkTtl * 1000);
   const upload = await prisma.$transaction(async (tx) => {
     const asset = await tx.asset.create({
       data: {
@@ -99,26 +109,57 @@ export async function presignUpload(userId: string, input: unknown) {
         assetId: asset.id,
         r2Key: sourceKey,
         sizeBytes: BigInt(fileSize),
+        partCount,
         expiresAt,
       },
     });
   });
 
+  if (partCount) {
+    let multipartId: string;
+    try {
+      multipartId = await createMultipartUpload(upload.r2Key, mimeType);
+    } catch (err) {
+      await failUpload(upload.id, upload.assetId, upload.r2Key);
+      throw err;
+    }
+    await prisma.upload.update({ where: { id: upload.id }, data: { r2UploadId: multipartId } });
+    const partUrls = await Promise.all(
+      Array.from({ length: partCount }, async (_, i) => ({
+        partNumber: i + 1,
+        presignedUrl: await presignUploadPart(upload.r2Key, multipartId, i + 1, linkTtl),
+      })),
+    );
+    return {
+      uploadId: upload.id,
+      multipart: true as const,
+      partUrls,
+      partSize: UPLOAD_PART_BYTES,
+      r2Key: upload.r2Key,
+      expiresAt: expiresAt.toISOString(),
+    };
+  }
+
   const presignedUrl = await presignPut(upload.r2Key, {
     contentType: mimeType,
-    expiresIn: UPLOAD_LINK_TTL_SECONDS,
+    expiresIn: linkTtl,
   });
   return {
     uploadId: upload.id,
-    multipart: false,
+    multipart: false as const,
     presignedUrl,
     r2Key: upload.r2Key,
     expiresAt: expiresAt.toISOString(),
   };
 }
 
-async function failUpload(uploadId: string, assetId: string, key: string) {
-  await discard(key);
+async function failUpload(
+  uploadId: string,
+  assetId: string,
+  key: string,
+  multipartId?: string | null,
+) {
+  await discard(key, multipartId);
   await prisma.$transaction([
     prisma.upload.update({ where: { id: uploadId }, data: { status: "FAILED" } }),
     prisma.asset.update({
@@ -128,14 +169,59 @@ async function failUpload(uploadId: string, assetId: string, key: string) {
   ]);
 }
 
+function checkParts(parts: { partNumber: number }[] | undefined, partCount: number) {
+  const numbers = new Set(parts?.map((part) => part.partNumber));
+  const complete =
+    parts?.length === partCount &&
+    numbers.size === partCount &&
+    [...numbers].every((n) => n <= partCount);
+  if (!complete) {
+    throw badRequest("Parts do not match the upload", { code: "INVALID_PARTS", partCount });
+  }
+}
+
+async function assembleParts(
+  upload: { id: string; assetId: string; r2Key: string; r2UploadId: string },
+  parts: { partNumber: number; etag: string }[],
+) {
+  try {
+    await completeMultipartUpload(
+      upload.r2Key,
+      upload.r2UploadId,
+      parts.map((part) => ({ ...part, etag: `"${part.etag.replace(/"/g, "")}"` })),
+    );
+  } catch (err) {
+    const storageError = storageErrorOf(err);
+    if (!storageError) throw err;
+    if (storageError.code === "NoSuchUpload" || storageError.status === 404) {
+      // Already assembled by an earlier complete that failed afterwards.
+      if (await headObject(upload.r2Key)) return;
+      await failUpload(upload.id, upload.assetId, upload.r2Key);
+      throw unprocessable("Upload has expired", { code: "UPLOAD_EXPIRED" });
+    }
+    if (storageError.status === 400) {
+      throw unprocessable("Not all parts were uploaded", {
+        code: "PARTS_NOT_UPLOADED",
+        storageCode: storageError.code,
+      });
+    }
+    throw err;
+  }
+}
+
 export async function completeUpload(userId: string, input: unknown) {
-  const { uploadId } = uploadIdSchema.parse(input);
+  const { uploadId, parts } = uploadCompleteSchema.parse(input);
   const upload = await requirePendingUpload(userId, uploadId);
   const { asset } = upload;
   await requireOwnedProject(asset.ownerId, asset.projectId).catch(async (err) => {
-    await failUpload(upload.id, asset.id, upload.r2Key);
+    await failUpload(upload.id, asset.id, upload.r2Key, upload.r2UploadId);
     throw err;
   });
+
+  if (upload.r2UploadId && upload.partCount) {
+    checkParts(parts, upload.partCount);
+    await assembleParts({ ...upload, r2UploadId: upload.r2UploadId }, parts!);
+  }
 
   const head = await headObject(upload.r2Key);
   if (!head) {
@@ -187,7 +273,7 @@ export async function completeUpload(userId: string, input: unknown) {
 export async function abortUpload(userId: string, input: unknown) {
   const { uploadId } = uploadIdSchema.parse(input);
   const upload = await requirePendingUpload(userId, uploadId);
-  await discard(upload.r2Key);
+  await discard(upload.r2Key, upload.r2UploadId);
   await prisma.$transaction([
     prisma.upload.update({ where: { id: upload.id }, data: { status: "ABORTED" } }),
     prisma.asset.update({

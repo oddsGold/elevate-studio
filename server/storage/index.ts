@@ -148,6 +148,11 @@ export async function abortMultipartUpload(key: string, uploadId: string) {
   );
 }
 
+export function storageErrorOf(err: unknown) {
+  if (!(err instanceof S3ServiceException)) return null;
+  return { code: err.name, status: err.$metadata.httpStatusCode };
+}
+
 export async function headObject(key: string) {
   try {
     const result = await client().send(new HeadObjectCommand({ Bucket: bucket(), Key: key }));
