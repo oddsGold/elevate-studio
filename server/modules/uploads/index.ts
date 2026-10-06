@@ -15,13 +15,15 @@ import {
   completeMultipartUpload,
   createMultipartUpload,
   deleteObjects,
-  fileExtension,
   headObject,
   presignPut,
   presignUploadPart,
+  readObjectStart,
   storageErrorOf,
 } from "@/server/storage";
-import type { AssetKind } from "@/server/generated/prisma/client";
+import { assetKindOf, checkContent, CONTENT_CHECK_BYTES, SUPPORTED_EXTENSIONS } from "./formats";
+
+export { assetKindOf } from "./formats";
 import {
   MAX_UPLOAD_BYTES,
   SINGLE_UPLOAD_MAX_BYTES,
@@ -33,17 +35,6 @@ import {
 
 export const UPLOAD_LINK_TTL_SECONDS = 3600;
 export const UPLOAD_PART_LINK_TTL_SECONDS = 24 * 3600;
-
-const LUT_MIME_TYPES = new Set(["application/octet-stream", "text/plain"]);
-
-export function assetKindOf(mimeType: string, filename: string): AssetKind | null {
-  if (mimeType.startsWith("video/")) return "VIDEO";
-  if (mimeType.startsWith("audio/")) return "AUDIO";
-  if (mimeType.startsWith("image/")) return "IMAGE";
-  if (mimeType.startsWith("font/") || mimeType.includes("font")) return "FONT";
-  if (fileExtension(filename) === "cube" && LUT_MIME_TYPES.has(mimeType)) return "LUT";
-  return null;
-}
 
 async function discard(key: string, multipartId?: string | null) {
   try {
@@ -79,7 +70,12 @@ export async function presignUpload(userId: string, input: unknown) {
     throw payloadTooLarge("File too large", { code: "FILE_TOO_LARGE", maxSize: MAX_UPLOAD_BYTES });
   }
   const kind = assetKindOf(mimeType, filename);
-  if (!kind) throw badRequest("Unsupported file type", { code: "UNSUPPORTED_FILE_TYPE" });
+  if (!kind) {
+    throw badRequest("Unsupported file type", {
+      code: "UNSUPPORTED_FILE_TYPE",
+      supported: SUPPORTED_EXTENSIONS,
+    });
+  }
 
   const project = await requireOwnedProject(userId, targetId);
   assertStorageAvailable(await getAccess(userId), BigInt(fileSize));
@@ -233,6 +229,18 @@ export async function completeUpload(userId: string, input: unknown) {
       code: "SIZE_MISMATCH",
       expected: Number(upload.sizeBytes),
       actual: head.size,
+    });
+  }
+
+  const content = await checkContent(
+    asset.kind,
+    await readObjectStart(upload.r2Key, CONTENT_CHECK_BYTES),
+  );
+  if (!content.ok) {
+    await failUpload(upload.id, asset.id, upload.r2Key);
+    throw unprocessable("File content does not match its type", {
+      code: "CONTENT_MISMATCH",
+      detectedType: content.detectedType,
     });
   }
 

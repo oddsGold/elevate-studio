@@ -11,10 +11,12 @@ import {
   UPLOAD_PART_BYTES,
 } from "@/shared/schemas/upload";
 import { createUser, resetDatabase } from "@/test/db";
+import { mediaFile } from "@/test/media";
+import { checkContent } from "./formats";
 import { abortUpload, assetKindOf, completeUpload, presignUpload } from "./index";
 
 const uploaded: string[] = [];
-const bytes = new TextEncoder().encode("not really a video, but the right size");
+const bytes = mediaFile("mp4", 100);
 
 async function presign(
   userId: string,
@@ -64,19 +66,71 @@ afterAll(async () => {
 });
 
 describe("assetKindOf", () => {
-  it("maps media, fonts and LUT files to asset kinds", () => {
+  it("accepts the supported formats", () => {
+    expect(assetKindOf("video/mp4", "a.MP4")).toBe("VIDEO");
     expect(assetKindOf("video/quicktime", "a.mov")).toBe("VIDEO");
+    expect(assetKindOf("video/webm", "a.webm")).toBe("VIDEO");
     expect(assetKindOf("audio/mpeg", "a.mp3")).toBe("AUDIO");
+    expect(assetKindOf("audio/x-wav", "a.wav")).toBe("AUDIO");
+    expect(assetKindOf("image/jpeg", "a.jpeg")).toBe("IMAGE");
     expect(assetKindOf("image/png", "a.png")).toBe("IMAGE");
-    expect(assetKindOf("font/ttf", "a.ttf")).toBe("FONT");
-    expect(assetKindOf("application/x-font-otf", "a.otf")).toBe("FONT");
-    expect(assetKindOf("application/octet-stream", "Look.CUBE")).toBe("LUT");
+    expect(assetKindOf("image/webp", "a.webp")).toBe("IMAGE");
+    expect(assetKindOf("image/gif", "a.gif")).toBe("IMAGE");
+  });
+
+  it("accepts an extension of another format of the same kind", () => {
+    expect(assetKindOf("video/quicktime", "a.mp4")).toBe("VIDEO");
+    expect(assetKindOf("image/png", "a.jpg")).toBe("IMAGE");
   });
 
   it("rejects everything else", () => {
-    expect(assetKindOf("application/pdf", "a.pdf")).toBeNull();
-    expect(assetKindOf("application/octet-stream", "a.exe")).toBeNull();
-    expect(assetKindOf("text/html", "a.cube")).toBeNull();
+    expect(assetKindOf("video/x-matroska", "a.mkv")).toBeNull();
+    expect(assetKindOf("audio/mp4", "a.m4a")).toBeNull();
+    expect(assetKindOf("audio/ogg", "a.ogg")).toBeNull();
+    expect(assetKindOf("image/heic", "a.heic")).toBeNull();
+    expect(assetKindOf("image/svg+xml", "a.svg")).toBeNull();
+    expect(assetKindOf("font/ttf", "a.ttf")).toBeNull();
+    expect(assetKindOf("application/octet-stream", "a.cube")).toBeNull();
+    expect(assetKindOf("video/mp4", "a.mp3")).toBeNull();
+    expect(assetKindOf("video/mp4", "clip")).toBeNull();
+  });
+});
+
+describe("checkContent", () => {
+  it("recognises every supported format", async () => {
+    const cases = [
+      ["VIDEO", "mp4", "video/mp4"],
+      ["VIDEO", "mov", "video/quicktime"],
+      ["VIDEO", "webm", "video/webm"],
+      ["AUDIO", "mp3", "audio/mpeg"],
+      ["AUDIO", "wav", "audio/wav"],
+      ["IMAGE", "jpg", "image/jpeg"],
+      ["IMAGE", "png", "image/png"],
+      ["IMAGE", "webp", "image/webp"],
+      ["IMAGE", "gif", "image/gif"],
+    ] as const;
+    for (const [kind, format, detectedType] of cases) {
+      expect(await checkContent(kind, mediaFile(format))).toEqual({ ok: true, detectedType });
+    }
+  });
+
+  it("rejects content of another kind or an unknown format", async () => {
+    expect(await checkContent("VIDEO", mediaFile("mp3"))).toEqual({
+      ok: false,
+      detectedType: "audio/mpeg",
+    });
+    expect(await checkContent("AUDIO", mediaFile("m4a"))).toEqual({
+      ok: false,
+      detectedType: "audio/x-m4a",
+    });
+    expect(await checkContent("IMAGE", mediaFile("pdf"))).toEqual({
+      ok: false,
+      detectedType: "application/pdf",
+    });
+    expect(await checkContent("VIDEO", new Uint8Array(100))).toEqual({
+      ok: false,
+      detectedType: null,
+    });
   });
 });
 
@@ -204,7 +258,7 @@ describe("uploads", () => {
       await failure(
         presign(user.id, project.id, { filename: "a.pdf", mimeType: "application/pdf" }),
       ),
-    ).toEqual({ status: 400, code: "UNSUPPORTED_FILE_TYPE" });
+    ).toEqual({ status: 400, code: "UNSUPPORTED_FILE_TYPE", supported: expect.any(Array) });
     await expect(
       presignUpload(user.id, { filename: "a.mp4", mimeType: "video/mp4", targetId: project.id }),
     ).rejects.toBeInstanceOf(ZodError);
@@ -244,6 +298,36 @@ describe("uploads", () => {
     );
 
     await abortUpload(user.id, { uploadId: result.uploadId });
+  });
+
+  it("rejects a file whose content is not what it claims and deletes it", async () => {
+    const { user, project } = await setup();
+    const pdf = mediaFile("pdf", 100);
+    const upload = await presign(user.id, project.id, { fileSize: pdf.length });
+    await put(upload.presignedUrl, pdf);
+
+    expect(await failure(completeUpload(user.id, { uploadId: upload.uploadId }))).toEqual({
+      status: 422,
+      code: "CONTENT_MISMATCH",
+      detectedType: "application/pdf",
+    });
+    expect(await headObject(upload.r2Key)).toBeNull();
+    expect(await prisma.upload.findUniqueOrThrow({ where: { id: upload.uploadId } })).toMatchObject(
+      { status: "FAILED" },
+    );
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).storageUsedBytes).toBe(
+      0n,
+    );
+  });
+
+  it("accepts a MOV file named .mp4", async () => {
+    const { user, project } = await setup();
+    const mov = mediaFile("mov", 100);
+    const upload = await presign(user.id, project.id, { fileSize: mov.length });
+    await put(upload.presignedUrl, mov);
+    await expect(completeUpload(user.id, { uploadId: upload.uploadId })).resolves.toMatchObject({
+      fileSize: mov.length,
+    });
   });
 
   it("checks the storage quota before and after the upload", async () => {

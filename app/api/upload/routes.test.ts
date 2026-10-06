@@ -4,6 +4,7 @@ import { prisma } from "@/server/db";
 import { createProject } from "@/server/modules/projects";
 import { deleteObjects } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
+import { mediaFile } from "@/test/media";
 import { POST as abort } from "./abort/route";
 import { POST as complete } from "./complete/route";
 import { POST as presign } from "./presign/route";
@@ -50,7 +51,7 @@ describe("upload API", () => {
     const user = await createUser();
     auth.userId = user.id;
     const project = await createProject(user.id, "Promo");
-    const body = new TextEncoder().encode("hello");
+    const body = mediaFile("mp3");
 
     const presigned = await presign(
       request("/api/upload/presign", {

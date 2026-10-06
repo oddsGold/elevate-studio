@@ -211,8 +211,6 @@ enum AssetKind {
   VIDEO
   AUDIO
   IMAGE
-  FONT
-  LUT
 }
 
 enum AssetStatus {

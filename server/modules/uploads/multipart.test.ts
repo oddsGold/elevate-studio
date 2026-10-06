@@ -11,6 +11,7 @@ import {
   presignGet,
 } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
+import { mediaFile } from "@/test/media";
 import { abortUpload, completeUpload, presignUpload } from "./index";
 
 const { PART } = vi.hoisted(() => ({ PART: 5 * 1024 * 1024 }));
@@ -23,6 +24,7 @@ vi.mock("@/shared/schemas/upload", async (importOriginal) => ({
 
 const uploaded: string[] = [];
 const file = new Uint8Array(PART + 1000).map((_, i) => i % 251);
+file.set(mediaFile("mov"));
 
 type Part = { partNumber: number; etag: string };
 

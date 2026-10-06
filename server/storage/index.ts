@@ -97,6 +97,13 @@ export function presignGet(
   );
 }
 
+export async function readObjectStart(key: string, length: number) {
+  const { Body } = await client().send(
+    new GetObjectCommand({ Bucket: bucket(), Key: key, Range: `bytes=0-${length - 1}` }),
+  );
+  return Body ? Body.transformToByteArray() : new Uint8Array();
+}
+
 export async function createMultipartUpload(key: string, contentType: string) {
   const { UploadId } = await client().send(
     new CreateMultipartUploadCommand({ Bucket: bucket(), Key: key, ContentType: contentType }),
