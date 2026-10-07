@@ -1,0 +1,86 @@
+import "server-only";
+import { prisma } from "@/server/db";
+import { notFound } from "@/server/http/errors";
+import { requireOwnedProject } from "@/server/modules/projects";
+import { DERIVED_MEDIA_CACHE_CONTROL, deleteObjects, presignGet } from "@/server/storage";
+import { assetTagsSchema } from "@/shared/schemas/asset";
+import { assetFileKeys } from "./derived";
+import { toEditorAssetDTO } from "./editor-dto";
+
+export { completeDerived, presignDerived } from "./derived";
+
+export const ASSET_LINK_TTL_SECONDS = 3600;
+
+const signedMediaUrl = (key: string) =>
+  presignGet(key, {
+    cacheControl: DERIVED_MEDIA_CACHE_CONTROL,
+    expiresIn: ASSET_LINK_TTL_SECONDS,
+  });
+
+export async function listProjectAssets(userId: string, projectId: string) {
+  const project = await requireOwnedProject(userId, projectId);
+  const assets = await prisma.asset.findMany({
+    where: { projectId: project.id, deletedAt: null, status: "READY" },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  return Promise.all(
+    assets.map(async (asset) => ({
+      ...toEditorAssetDTO(asset),
+      sourceUrl: await signedMediaUrl(asset.sourceKey),
+      ...(asset.proxyKey ? { proxyUrl: await signedMediaUrl(asset.proxyKey) } : {}),
+      ...(asset.audioProxyKey ? { audioProxyUrl: await signedMediaUrl(asset.audioProxyKey) } : {}),
+      ...(asset.thumbKey ? { thumbUrl: await signedMediaUrl(asset.thumbKey) } : {}),
+      ...(asset.waveformKey ? { waveformUrl: await signedMediaUrl(asset.waveformKey) } : {}),
+    })),
+  );
+}
+
+export async function deleteProjectAsset(userId: string, projectId: string, assetId: string) {
+  const project = await requireOwnedProject(userId, projectId);
+  const asset = await prisma.asset.findFirst({
+    where: { id: assetId, projectId: project.id, deletedAt: null, status: "READY" },
+  });
+  if (!asset) throw notFound("Asset");
+
+  const deleted = await prisma.$transaction(async (tx) => {
+    const { count } = await tx.asset.updateMany({
+      where: { id: asset.id, deletedAt: null },
+      data: { deletedAt: new Date() },
+    });
+    if (count === 0) return null;
+    const current = await tx.asset.findUniqueOrThrow({ where: { id: asset.id } });
+    const freed = current.sizeBytes + current.derivedSizeBytes;
+    await tx.project.update({
+      where: { id: project.id },
+      data: { sizeBytes: { decrement: freed } },
+    });
+    await tx.user.update({
+      where: { id: current.ownerId },
+      data: { storageUsedBytes: { decrement: freed } },
+    });
+    return current;
+  });
+  if (!deleted) throw notFound("Asset");
+
+  try {
+    await deleteObjects(assetFileKeys(deleted));
+  } catch (err) {
+    console.error(`Failed to delete files of asset ${deleted.id}:`, err);
+  }
+}
+
+export async function setAssetTags(
+  userId: string,
+  projectId: string,
+  assetId: string,
+  input: unknown,
+) {
+  const { tags } = assetTagsSchema.parse(input);
+  const project = await requireOwnedProject(userId, projectId);
+  const { count } = await prisma.asset.updateMany({
+    where: { id: assetId, projectId: project.id, deletedAt: null, status: "READY" },
+    data: { tags },
+  });
+  if (count === 0) throw notFound("Asset");
+  return { id: assetId, tags };
+}

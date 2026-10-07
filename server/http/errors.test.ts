@@ -1,6 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { badRequest, conflict, forbidden, notFound, toErrorResponse, unauthorized } from "./errors";
+import {
+  badRequest,
+  conflict,
+  forbidden,
+  notFound,
+  payloadTooLarge,
+  paymentRequired,
+  toErrorResponse,
+  unauthorized,
+} from "./errors";
 
 describe("toErrorResponse", () => {
   it.each([
@@ -8,6 +17,8 @@ describe("toErrorResponse", () => {
     [forbidden(), 403, "Forbidden"],
     [notFound("Project"), 404, "Project not found"],
     [badRequest("Missing projectId"), 400, "Missing projectId"],
+    [paymentRequired("Subscription required"), 402, "Subscription required"],
+    [payloadTooLarge("Storage quota exceeded"), 413, "Storage quota exceeded"],
   ])("maps ApiError to its status and { error }", async (err, status, message) => {
     const res = toErrorResponse(err);
     expect(res.status).toBe(status);

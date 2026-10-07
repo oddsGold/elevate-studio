@@ -1,14 +1,58 @@
+import { cookies } from "next/headers";
 import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ApiError } from "@/server/http/errors";
+import { listFolders, requireOwnedFolder } from "@/server/modules/folders";
+import { countProjects, listProjects } from "@/server/modules/projects";
 import { getSession } from "@/server/session";
-import { AppShell, PlaceholderPage, SiteHeader } from "@/shared/components/shared";
+import { AppShell, SiteHeader } from "@/shared/components/shared";
+import { ProjectsBrowser } from "@/shared/components/shared/projects/projects-browser";
+import { PromptBox } from "@/shared/components/shared/projects/prompt-box";
+import { parseProjectsView, PROJECTS_VIEW_COOKIE } from "@/shared/components/shared/projects/view";
 
-export default async function HomePage() {
+export default async function HomePage({ searchParams }: PageProps<"/">) {
   const session = await getSession();
 
   if (session) {
+    const userId = session.user.id;
+    const { rename, folder: folderParam } = await searchParams;
+    const folderId = typeof folderParam === "string" ? folderParam : undefined;
+    const folder = folderId
+      ? await requireOwnedFolder(userId, folderId).catch((err) => {
+          if (err instanceof ApiError && err.status === 404) notFound();
+          throw err;
+        })
+      : null;
+    const [projects, projectCount, folders, cookieStore] = await Promise.all([
+      listProjects(userId, folder?.id),
+      countProjects(userId),
+      listFolders(userId),
+      cookies(),
+    ]);
+
     return (
-      <AppShell email={session.user.email}>
-        <PlaceholderPage title="Home" />
+      <AppShell
+        userName={session.user.name || session.user.email}
+        projectCount={projectCount}
+        folders={folders}
+      >
+        <main className="flex flex-col gap-6 px-8 py-6">
+          <PromptBox />
+          <ProjectsBrowser
+            projects={projects.map((project) => ({
+              id: project.id,
+              name: project.name,
+              updatedAt: project.updatedAt.toISOString(),
+              sizeBytes: Number(project.sizeBytes),
+              durationMs: project.durationMs,
+              clipCount: project.clipCount,
+            }))}
+            folder={folder && { id: folder.id, name: folder.name }}
+            folders={folders}
+            renameId={typeof rename === "string" ? rename : undefined}
+            initialView={parseProjectsView(cookieStore.get(PROJECTS_VIEW_COOKIE)?.value)}
+          />
+        </main>
       </AppShell>
     );
   }

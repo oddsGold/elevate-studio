@@ -18,13 +18,37 @@ const schema = z
     APPLE_APP_BUNDLE_IDENTIFIER: optional,
     TURNSTILE_SITE_KEY: optional,
     TURNSTILE_SECRET_KEY: optional,
+    BILLING_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
     RESEND_API_KEY: optional,
     EMAIL_FROM: z.string().default("ElevateStudio <no-reply@localhost>"),
+    R2_ENDPOINT: optional.pipe(z.url().optional()),
+    R2_ACCESS_KEY_ID: optional,
+    R2_SECRET_ACCESS_KEY: optional,
+    R2_BUCKET: optional,
   })
   .refine((value) => Boolean(value.TURNSTILE_SITE_KEY) === Boolean(value.TURNSTILE_SECRET_KEY), {
     path: ["TURNSTILE_SECRET_KEY"],
     message: "TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must be set together",
-  });
+  })
+  .refine(
+    (value) =>
+      new Set(
+        [
+          value.R2_ENDPOINT,
+          value.R2_ACCESS_KEY_ID,
+          value.R2_SECRET_ACCESS_KEY,
+          value.R2_BUCKET,
+        ].map(Boolean),
+      ).size === 1,
+    {
+      path: ["R2_ENDPOINT"],
+      message:
+        "R2_ENDPOINT, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY and R2_BUCKET must be set together",
+    },
+  );
 
 const parsed = schema.safeParse(process.env);
 

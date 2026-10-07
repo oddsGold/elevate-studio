@@ -1,30 +1,66 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-  --muted: #6b7280;
-  --border: #e5e7eb;
+  color-scheme: dark;
+  --background: #0a0a0a;
+  --panel: #111111;
+  --raised: #1e1e1e;
+  --raised-hover: #262626;
+  --foreground: #ffffff;
+  --muted: #ffffffb2;
+  --subtle: #ffffff66;
+  --border: #222222;
+  --border-strong: #333333;
+  --brand: #0c8ce9;
+  --brand-hover: #0a6dc2;
+  --danger: #e03e1a;
+  --danger-hover: #c4381c;
+  --danger-text: #fca397;
 }
 
 @theme inline {
   --color-background: var(--background);
+  --color-panel: var(--panel);
+  --color-raised: var(--raised);
+  --color-raised-hover: var(--raised-hover);
   --color-foreground: var(--foreground);
   --color-muted: var(--muted);
+  --color-subtle: var(--subtle);
   --color-border: var(--border);
-}
+  --color-border-strong: var(--border-strong);
+  --color-brand: var(--brand);
+  --color-brand-hover: var(--brand-hover);
+  --color-danger: var(--danger);
+  --color-danger-hover: var(--danger-hover);
+  --color-danger-text: var(--danger-text);
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-    --muted: #9ca3af;
-    --border: #262626;
-  }
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+
+  --text-ui: 11px;
+  --text-ui--line-height: 16px;
+  --text-ui--letter-spacing: 0.005em;
+  --text-ui-lg: 13px;
+  --text-ui-lg--line-height: 22px;
+  --text-ui-lg--letter-spacing: -0.0025em;
+  --text-ui-xl: 15px;
+  --text-ui-xl--line-height: 25px;
+  --text-ui-xl--letter-spacing: -0.005em;
+
+  --font-weight-strong: 550;
+
+  --radius-ui: 5px;
+  --radius-ui-lg: 13px;
+
+  --shadow-menu:
+    0px 2px 5px rgba(0, 0, 0, 0.35), inset 0px 0px 0.5px rgba(255, 255, 255, 0.35),
+    0px 10px 16px rgba(0, 0, 0, 0.35), inset 0px 0.5px 0px rgba(255, 255, 255, 0.08);
+  --shadow-modal:
+    0px 3px 5px rgba(0, 0, 0, 0.35), inset 0px 0px 0.5px rgba(255, 255, 255, 0.35),
+    0px 10px 24px rgba(0, 0, 0, 0.45), inset 0px 0.5px 0px rgba(255, 255, 255, 0.08);
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-sans);
 }

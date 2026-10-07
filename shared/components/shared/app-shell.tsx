@@ -1,32 +1,43 @@
+import { House } from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
-import { SignOutButton } from "./sign-out-button";
+import type { FolderItem } from "@/shared/lib/folder-tree";
+import { FolderTree } from "./folder-tree";
+import { NewProjectButton } from "./new-project-button";
+import { SidebarLink } from "./sidebar-link";
+import { UserMenu } from "./user-menu";
 
-const NAV = [
-  { href: "/", label: "Home" },
-  { href: "/projects", label: "Projects" },
-  { href: "/usage", label: "Usage" },
-  { href: "/storage", label: "Storage" },
-  { href: "/billing", label: "Billing" },
-  { href: "/settings", label: "Settings" },
-];
+type Props = {
+  userName: string;
+  projectCount: number;
+  folders: FolderItem[];
+  children: React.ReactNode;
+};
 
-export function AppShell({ email, children }: { email: string; children: React.ReactNode }) {
+export function AppShell({ userName, projectCount, folders, children }: Props) {
   return (
-    <div className="flex min-h-screen">
-      <aside className="border-border w-56 border-r px-4 py-6">
-        <div className="mb-6 truncate text-sm font-semibold">{email}</div>
-        <nav className="flex flex-col gap-2 text-sm">
-          {NAV.map((item) => (
-            <Link key={item.href} href={item.href}>
-              {item.label}
-            </Link>
-          ))}
+    <div className="bg-background text-ui flex h-screen min-w-[1024px]">
+      <aside className="bg-panel border-border flex w-60 flex-none flex-col gap-4 border-r px-2 py-4">
+        <Link href="/" className="flex h-10 items-center px-2">
+          <Image src="/logo.svg" alt="Elevate Studio" width={175} height={24} priority />
+        </Link>
+
+        <NewProjectButton />
+
+        <nav>
+          <SidebarLink href="/" icon={<House className="size-4" />}>
+            Home
+          </SidebarLink>
         </nav>
-        <div className="mt-6">
-          <SignOutButton />
+
+        <div className="-mx-2 min-h-0 flex-1 overflow-y-auto px-2">
+          <FolderTree folders={folders} totalProjects={projectCount} />
         </div>
+
+        <UserMenu name={userName} />
       </aside>
-      <div className="flex-1">{children}</div>
+
+      <div className="min-w-0 flex-1 overflow-y-auto">{children}</div>
     </div>
   );
 }
