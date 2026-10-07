@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/server/db";
 import { badRequest, notFound } from "@/server/http/errors";
+import { deleteProjectFiles, markProjectsDeleted } from "@/server/modules/projects/removal";
 import { folderNameSchema, MAX_FOLDER_DEPTH } from "@/shared/schemas/folder";
 
 export type FolderNode = {
@@ -87,11 +88,10 @@ export async function renameFolder(userId: string, folderId: string, name: strin
 export async function deleteFolder(userId: string, folderId: string) {
   const folder = await requireOwnedFolder(userId, folderId);
   const ids = subtreeOf(await folderParents(userId), folder.id);
-  await prisma.$transaction([
-    prisma.project.updateMany({
-      where: { ownerId: userId, folderId: { in: ids }, deletedAt: null },
-      data: { deletedAt: new Date() },
-    }),
-    prisma.folder.delete({ where: { id: folder.id } }),
-  ]);
+  const deleted = await prisma.$transaction(async (tx) => {
+    const projectIds = await markProjectsDeleted(tx, userId, { folderId: { in: ids } });
+    await tx.folder.delete({ where: { id: folder.id } });
+    return projectIds;
+  });
+  await deleteProjectFiles(userId, deleted);
 }

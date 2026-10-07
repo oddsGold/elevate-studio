@@ -6,6 +6,7 @@ import {
   DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
   S3ServiceException,
@@ -188,5 +189,19 @@ export async function deleteObjects(keys: string[]) {
       const failed = Errors.map((e) => `${e.Key}: ${e.Code}`).join(", ");
       throw new Error(`Failed to delete ${Errors.length} storage object(s): ${failed}`);
     }
+  }
+}
+
+export async function deletePrefix(prefix: string) {
+  if (!prefix.endsWith("/")) throw new Error(`Invalid storage prefix: ${JSON.stringify(prefix)}`);
+  let deleted = 0;
+  for (;;) {
+    const { Contents } = await client().send(
+      new ListObjectsV2Command({ Bucket: bucket(), Prefix: prefix, MaxKeys: MAX_DELETE_BATCH }),
+    );
+    const keys = (Contents ?? []).flatMap((item) => (item.Key ? [item.Key] : []));
+    if (!keys.length) return deleted;
+    await deleteObjects(keys);
+    deleted += keys.length;
   }
 }
