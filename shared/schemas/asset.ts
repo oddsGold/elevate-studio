@@ -24,3 +24,16 @@ export function cleanTags(tags: unknown[]) {
 export const assetTagsSchema = z.object({
   tags: z.array(z.unknown()).max(10_000).transform(cleanTags),
 });
+
+export const DERIVED_KINDS = ["proxy", "audio"] as const;
+export type DerivedKind = (typeof DERIVED_KINDS)[number];
+
+export const derivedPresignSchema = z.object({
+  kind: z.enum(DERIVED_KINDS),
+  mimeType: z.string().trim().toLowerCase().min(1).max(255),
+});
+
+export const derivedCompleteSchema = z.object({
+  kind: z.enum(DERIVED_KINDS),
+  r2Key: z.string().min(1).max(1024),
+});

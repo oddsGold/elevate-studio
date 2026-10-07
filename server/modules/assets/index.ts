@@ -4,7 +4,10 @@ import { notFound } from "@/server/http/errors";
 import { requireOwnedProject } from "@/server/modules/projects";
 import { DERIVED_MEDIA_CACHE_CONTROL, deleteObjects, presignGet } from "@/server/storage";
 import { assetTagsSchema } from "@/shared/schemas/asset";
+import { assetFileKeys } from "./derived";
 import { toEditorAssetDTO } from "./editor-dto";
+
+export { completeDerived, presignDerived } from "./derived";
 
 export const ASSET_LINK_TTL_SECONDS = 3600;
 
@@ -24,6 +27,10 @@ export async function listProjectAssets(userId: string, projectId: string) {
     assets.map(async (asset) => ({
       ...toEditorAssetDTO(asset),
       sourceUrl: await signedMediaUrl(asset.sourceKey),
+      ...(asset.proxyKey ? { proxyUrl: await signedMediaUrl(asset.proxyKey) } : {}),
+      ...(asset.audioProxyKey ? { audioProxyUrl: await signedMediaUrl(asset.audioProxyKey) } : {}),
+      ...(asset.thumbKey ? { thumbUrl: await signedMediaUrl(asset.thumbKey) } : {}),
+      ...(asset.waveformKey ? { waveformUrl: await signedMediaUrl(asset.waveformKey) } : {}),
     })),
   );
 }
@@ -40,23 +47,25 @@ export async function deleteProjectAsset(userId: string, projectId: string, asse
       where: { id: asset.id, deletedAt: null },
       data: { deletedAt: new Date() },
     });
-    if (count === 0) return false;
+    if (count === 0) return null;
+    const current = await tx.asset.findUniqueOrThrow({ where: { id: asset.id } });
+    const freed = current.sizeBytes + current.derivedSizeBytes;
     await tx.project.update({
       where: { id: project.id },
-      data: { sizeBytes: { decrement: asset.sizeBytes } },
+      data: { sizeBytes: { decrement: freed } },
     });
     await tx.user.update({
-      where: { id: asset.ownerId },
-      data: { storageUsedBytes: { decrement: asset.sizeBytes } },
+      where: { id: current.ownerId },
+      data: { storageUsedBytes: { decrement: freed } },
     });
-    return true;
+    return current;
   });
   if (!deleted) throw notFound("Asset");
 
   try {
-    await deleteObjects([asset.sourceKey]);
+    await deleteObjects(assetFileKeys(deleted));
   } catch (err) {
-    console.error(`Failed to delete files of asset ${asset.id}:`, err);
+    console.error(`Failed to delete files of asset ${deleted.id}:`, err);
   }
 }
 

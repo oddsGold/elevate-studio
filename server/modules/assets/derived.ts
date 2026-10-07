@@ -1,0 +1,164 @@
+import "server-only";
+import { prisma } from "@/server/db";
+import {
+  badRequest,
+  conflict,
+  notFound,
+  payloadTooLarge,
+  unprocessable,
+} from "@/server/http/errors";
+import { requireOwnedProject } from "@/server/modules/projects";
+import { assetDerivedKey, deleteObjects, headObject, presignPut } from "@/server/storage";
+import type { Asset } from "@/server/generated/prisma/client";
+import {
+  derivedCompleteSchema,
+  derivedPresignSchema,
+  DERIVED_KINDS,
+  type DerivedKind,
+} from "@/shared/schemas/asset";
+
+export const DERIVED_UPLOAD_TTL_SECONDS = 3600;
+const SAVE_ATTEMPTS = 3;
+
+const DERIVED_FIELDS = ["proxyKey", "audioProxyKey", "thumbKey", "waveformKey"] as const;
+type DerivedField = (typeof DERIVED_FIELDS)[number];
+
+const DERIVED_FILES: Record<DerivedKind, { name: string; mimeType: string; field: DerivedField }> =
+  {
+    proxy: { name: "proxy.mp4", mimeType: "video/mp4", field: "proxyKey" },
+    audio: { name: "audio.m4a", mimeType: "audio/mp4", field: "audioProxyKey" },
+  };
+
+const derivedKeysOf = (asset: Pick<Asset, DerivedField>) =>
+  DERIVED_FIELDS.map((field) => asset[field]).filter((key): key is string => !!key);
+
+const derivedKey = (asset: Asset, kind: DerivedKind) =>
+  assetDerivedKey(asset.ownerId, asset.projectId, asset.id, DERIVED_FILES[kind].name);
+
+export const assetFileKeys = (asset: Asset) => [
+  asset.sourceKey,
+  ...derivedKeysOf(asset),
+  ...DERIVED_KINDS.map((kind) => derivedKey(asset, kind)),
+];
+
+async function discard(key: string) {
+  try {
+    await deleteObjects([key]);
+  } catch (err) {
+    console.error(`Failed to delete derived file ${key}:`, err);
+  }
+}
+
+async function requireReadyVideo(userId: string, projectId: string, assetId: string) {
+  const project = await requireOwnedProject(userId, projectId);
+  const asset = await prisma.asset.findFirst({
+    where: { id: assetId, projectId: project.id, deletedAt: null, status: "READY" },
+  });
+  if (!asset) throw notFound("Asset");
+  if (asset.kind !== "VIDEO") {
+    throw badRequest("Only video files have proxies", { code: "NOT_A_VIDEO" });
+  }
+  return asset;
+}
+
+async function storedSize(keys: string[]) {
+  const heads = await Promise.all(keys.map((key) => headObject(key)));
+  return heads.reduce((sum, head) => sum + BigInt(head?.size ?? 0), 0n);
+}
+
+async function saveDerivedKey(asset: Asset, field: DerivedField, key: string | null) {
+  let current: Asset | null = asset;
+  for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
+    if (attempt > 0) {
+      current = await prisma.asset.findFirst({ where: { id: asset.id, deletedAt: null } });
+    }
+    if (!current) return null;
+
+    const before = current;
+    const total = await storedSize(derivedKeysOf({ ...before, [field]: key }));
+    const delta = total - before.derivedSizeBytes;
+    const saved = await prisma.$transaction(async (tx) => {
+      const { count } = await tx.asset.updateMany({
+        where: {
+          id: before.id,
+          deletedAt: null,
+          derivedSizeBytes: before.derivedSizeBytes,
+          ...Object.fromEntries(DERIVED_FIELDS.map((f) => [f, before[f]])),
+        },
+        data: { [field]: key, derivedSizeBytes: total },
+      });
+      if (count === 0) return false;
+      if (delta !== 0n) {
+        await tx.project.update({
+          where: { id: before.projectId },
+          data: { sizeBytes: { increment: delta } },
+        });
+        await tx.user.update({
+          where: { id: before.ownerId },
+          data: { storageUsedBytes: { increment: delta } },
+        });
+      }
+      return true;
+    });
+    if (saved) return prisma.asset.findUniqueOrThrow({ where: { id: before.id } });
+  }
+  throw conflict("File was changed at the same time, try again", { code: "ASSET_CHANGED" });
+}
+
+export async function presignDerived(
+  userId: string,
+  projectId: string,
+  assetId: string,
+  input: unknown,
+) {
+  const { kind, mimeType } = derivedPresignSchema.parse(input);
+  const asset = await requireReadyVideo(userId, projectId, assetId);
+  const file = DERIVED_FILES[kind];
+  if (mimeType !== file.mimeType) {
+    throw badRequest("Unsupported type for this file", {
+      code: "INVALID_DERIVED_TYPE",
+      expected: file.mimeType,
+    });
+  }
+  const r2Key = derivedKey(asset, kind);
+  const url = await presignPut(r2Key, {
+    contentType: file.mimeType,
+    expiresIn: DERIVED_UPLOAD_TTL_SECONDS,
+  });
+  return { url, r2Key };
+}
+
+export async function completeDerived(
+  userId: string,
+  projectId: string,
+  assetId: string,
+  input: unknown,
+) {
+  const { kind, r2Key } = derivedCompleteSchema.parse(input);
+  const asset = await requireReadyVideo(userId, projectId, assetId);
+  const { field } = DERIVED_FILES[kind];
+  if (r2Key !== derivedKey(asset, kind)) {
+    throw badRequest("Invalid derived file key", { code: "INVALID_DERIVED_KEY" });
+  }
+
+  const head = await headObject(r2Key);
+  if (!head) {
+    throw unprocessable("Derived file was not uploaded", { code: "DERIVED_NOT_UPLOADED" });
+  }
+  if (BigInt(head.size) > asset.sizeBytes) {
+    await discard(r2Key);
+    if (asset[field]) await saveDerivedKey(asset, field, null);
+    throw payloadTooLarge("Derived file is larger than the original", {
+      code: "DERIVED_TOO_LARGE",
+      maxBytes: Number(asset.sizeBytes),
+      size: head.size,
+    });
+  }
+
+  const saved = await saveDerivedKey(asset, field, r2Key);
+  if (!saved) {
+    await discard(r2Key);
+    throw notFound("Asset");
+  }
+  return saved;
+}

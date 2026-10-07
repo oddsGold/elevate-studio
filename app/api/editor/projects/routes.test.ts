@@ -4,6 +4,8 @@ import { prisma } from "@/server/db";
 import { createProject, deleteProject } from "@/server/modules/projects";
 import { deleteObjects } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
+import { POST as completeDerived } from "./[id]/assets/[assetId]/derived/complete/route";
+import { POST as presignDerived } from "./[id]/assets/[assetId]/derived/presign/route";
 import { PATCH as patchAssetMeta } from "./[id]/assets/[assetId]/meta/route";
 import { DELETE as deleteAsset } from "./[id]/assets/[assetId]/route";
 import { GET as listAssets } from "./[id]/assets/route";
@@ -63,6 +65,16 @@ describe("editor projects API", () => {
       }),
       patchAssetMeta(
         request("/api/editor/projects/x/assets/y/meta", { method: "PATCH", body: { tags: [] } }),
+        { params: Promise.resolve({ id: "x", assetId: "y" }) },
+      ),
+      presignDerived(
+        request("/api/editor/projects/x/assets/y/derived/presign", { method: "POST" }),
+        {
+          params: Promise.resolve({ id: "x", assetId: "y" }),
+        },
+      ),
+      completeDerived(
+        request("/api/editor/projects/x/assets/y/derived/complete", { method: "POST" }),
         { params: Promise.resolve({ id: "x", assetId: "y" }) },
       ),
       patchProject(request("/api/editor/projects/x", { method: "PATCH", body: {} }), withId("x")),
@@ -231,6 +243,37 @@ describe("editor projects API", () => {
       params,
     );
     expect(missing.status).toBe(404);
+  });
+
+  it("answers 400 for an invalid derived file request and 404 for a missing file", async () => {
+    const user = await signIn();
+    const project = await createProject(user.id, "Promo");
+    const params = { params: Promise.resolve({ id: project.id, assetId: "missing" }) };
+    const base = `/api/editor/projects/${project.id}/assets/missing/derived`;
+
+    const invalid = await Promise.all([
+      presignDerived(request(`${base}/presign`, { method: "POST", body: {} }), params),
+      completeDerived(
+        request(`${base}/complete`, { method: "POST", body: { kind: "thumb", r2Key: "x" } }),
+        params,
+      ),
+    ]);
+    for (const response of invalid) expect(response.status).toBe(400);
+
+    const missing = await Promise.all([
+      presignDerived(
+        request(`${base}/presign`, {
+          method: "POST",
+          body: { kind: "proxy", mimeType: "video/mp4" },
+        }),
+        params,
+      ),
+      completeDerived(
+        request(`${base}/complete`, { method: "POST", body: { kind: "proxy", r2Key: "x" } }),
+        params,
+      ),
+    ]);
+    for (const response of missing) expect(response.status).toBe(404);
   });
 
   it("answers 404 when deleting a missing file", async () => {

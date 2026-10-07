@@ -24,7 +24,7 @@ export type EditorAssetDTO = {
   createdAt: string;
 };
 
-// Elevate 2.0 shape. Probe fields and derived keys arrive with media processing.
+// Elevate 2.0 shape. Probe fields arrive with media processing.
 export function toEditorAssetDTO(asset: Asset): EditorAssetDTO {
   return {
     id: asset.id,
@@ -39,11 +39,11 @@ export function toEditorAssetDTO(asset: Asset): EditorAssetDTO {
     width: null,
     height: null,
     sourceFps: null,
-    proxyR2Key: null,
+    proxyR2Key: asset.proxyKey,
     microProxyR2Key: null,
-    audioProxyR2Key: null,
-    thumbR2Key: null,
-    waveformR2Key: null,
+    audioProxyR2Key: asset.audioProxyKey,
+    thumbR2Key: asset.thumbKey,
+    waveformR2Key: asset.waveformKey,
     tags: asset.tags,
     createdAt: asset.createdAt.toISOString(),
   };
