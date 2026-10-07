@@ -3,6 +3,7 @@ import { prisma } from "@/server/db";
 import { notFound } from "@/server/http/errors";
 import { assertCanCreate, getAccess } from "@/server/modules/access";
 import { requireOwnedFolder } from "@/server/modules/folders";
+import { deleteProjectFiles, markProjectsDeleted } from "./removal";
 import { folderNameSchema } from "@/shared/schemas/folder";
 import {
   projectMetadataSchema,
@@ -86,10 +87,10 @@ export async function deleteProject(userId: string, projectId: string) {
 
 export async function deleteProjects(userId: string, projectIds: string[]) {
   const ids = await requireOwnedProjects(userId, projectIds);
-  await prisma.project.updateMany({
-    where: { id: { in: ids } },
-    data: { deletedAt: new Date() },
-  });
+  const deleted = await prisma.$transaction((tx) =>
+    markProjectsDeleted(tx, userId, { id: { in: ids } }),
+  );
+  await deleteProjectFiles(userId, deleted);
 }
 
 export async function moveProjects(userId: string, projectIds: string[], folderId: string | null) {

@@ -191,8 +191,8 @@ describe("deleteProjectAsset", () => {
     });
 
     const { sourceKey } = await prisma.asset.findUniqueOrThrow({ where: { id: clip.assetId } });
-    expect(await headObject(sourceKey)).not.toBeNull();
-    expect((await sizes(user.id, project.id)).user).toBe(BigInt(clip.bytes.length));
+    expect(await headObject(sourceKey)).toBeNull();
+    expect((await sizes(user.id, project.id)).user).toBe(0n);
   });
 
   it("does not delete a file that is still uploading", async () => {

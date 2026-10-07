@@ -8,11 +8,13 @@ import {
   contentDisposition,
   createMultipartUpload,
   deleteObjects,
+  deletePrefix,
   DERIVED_MEDIA_CACHE_CONTROL,
   headObject,
   presignGet,
   presignPut,
   presignUploadPart,
+  projectPrefix,
   userPrefix,
 } from "./index";
 
@@ -141,5 +143,28 @@ describe("storage", () => {
 
     expect(await headObject(keys[0])).toBeNull();
     expect(await headObject(keys[1])).toBeNull();
+  });
+
+  it("deletes everything under a prefix and nothing next to it", async () => {
+    const projectId = randomUUID();
+    const inside = [
+      assetSourceKey(userId, projectId, "a1", "clip.mp4"),
+      assetDerivedKey(userId, projectId, "a1", "proxy.mp4"),
+      `${projectPrefix(userId, projectId)}data/1-abc.json`,
+    ];
+    const nextTo = assetSourceKey(userId, `${projectId}x`, "a1", "clip.mp4");
+    created.push(...inside, nextTo);
+    for (const k of [...inside, nextTo]) {
+      await put(await presignPut(k, { contentType: "text/plain" }), new Uint8Array([1]), {
+        "content-type": "text/plain",
+      });
+    }
+
+    expect(await deletePrefix(projectPrefix(userId, projectId))).toBe(3);
+
+    for (const k of inside) expect(await headObject(k)).toBeNull();
+    expect(await headObject(nextTo)).not.toBeNull();
+    expect(await deletePrefix(projectPrefix(userId, projectId))).toBe(0);
+    await expect(deletePrefix("u/x")).rejects.toThrow("Invalid storage prefix");
   });
 });
