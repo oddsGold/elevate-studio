@@ -11,7 +11,7 @@ _Пов'язані: [`architecture.md`](./architecture.md)._
 2. **Файли — в R2, у БД тільки ключі й метадані.** Жодних бінарних даних у Postgres.
 3. **Гроші — цілі числа** в мікродоларах (`BigInt`, 1 $ = 1 000 000), ніколи не `Float`.
 4. **Журнал usage тільки дописується.** Рядки не змінюються й не видаляються; лічильники тижня змінюються разом із журналом в одній транзакції.
-5. **М'яке видалення** (`deletedAt`) для проєктів і файлів. Окрема фонова задача пізніше видаляє об'єкти з R2 і рядки остаточно.
+5. **М'яке видалення** (`deletedAt`) для проєктів і файлів. Видалений файл (`Asset`) прибирається з R2 одразу, рядок лишається з `deletedAt`. Для проєктів і папок файли поки лишаються в R2 — 🔶 окреме питання (видаляти одразу й звільняти місце). Рядки остаточно видаляє фонова задача пізніше.
 6. **Ідентифікатори** — `cuid` (рядок). Не автоінкремент: id видно в URL і не повинні розкривати кількість записів.
 7. **Час** — `timestamptz`, завжди UTC. Усі таблиці мають `createdAt`, змінювані — `updatedAt`.
 8. **Схема змінюється тільки міграціями** (`prisma migrate dev` локально → `prisma migrate deploy` у CI). `db push` не використовуємо.
@@ -67,7 +67,7 @@ erDiagram
 | Поле | Тип | Навіщо |
 |---|---|---|
 | `role` | enum `USER` / `ADMIN` | доступ до адмінки |
-| `storageUsedBytes` | BigInt | кеш зайнятого місця **в проєктах, де користувач власник**; оновлюється при `upload complete`, збереженні блобу (`data/complete`) і видаленні файлу |
+| `storageUsedBytes` | BigInt | кеш зайнятого місця **в проєктах, де користувач власник**; оновлюється при `upload complete`, `derived/complete`, збереженні блобу (`data/complete`) і видаленні файлу |
 | `stripeCustomerId` | text? unique | один Stripe Customer на користувача |
 | `blockedAt` | timestamptz? | блокування акаунта адміном |
 
@@ -88,7 +88,7 @@ erDiagram
 | `schemaVersion` | int? | версія формату блобу; надсилає редактор при збереженні |
 | `durationMs` | int? | тривалість для колонки Duration; надсилає редактор |
 | `clipCount` | int? | кількість кліпів для колонки Clips; надсилає редактор |
-| `sizeBytes` | BigInt | кеш: блоб + файли проєкту; для сторінки сховища й видалення за квотою |
+| `sizeBytes` | BigInt | кеш: блоб + файли проєкту з похідними; для сторінки сховища й видалення за квотою |
 | `lastOpenedAt` | timestamptz? | останнє відкриття будь-ким; порядок «Нещодавніх»; за ним видаляються «найдавніше відкриті» при перевищенні квоти (§8.4) |
 | `deletedAt` | timestamptz? | м'яке видалення |
 
@@ -184,16 +184,17 @@ erDiagram
 | `projectId` | → Project | |
 | `ownerId` | → User | **власник проєкту**, не той, хто завантажив: квота рахується на нього |
 | `uploadedById` | → User | хто завантажив (може бути гість з `EDIT`) |
-| `kind` | enum `VIDEO` / `AUDIO` / `IMAGE` | |
+| `kind` | enum `VIDEO` / `AUDIO` / `IMAGE` | FONT і LUT прибрано (міграція `remove_font_and_lut_asset_kinds`): LUT у MVP немає, шрифти — окрема таблиця на користувача |
 | `originalName` | text | як назвав користувач (тільки для показу) |
 | `mimeType` | text | |
-| `sizeBytes` | BigInt | |
+| `sizeBytes` | BigInt | розмір оригіналу |
 | `sourceKey` | text | ключ оригіналу в R2 |
-| `status` | enum `UPLOADING` / `PROCESSING` / `READY` / `FAILED` | |
-| `durationMs`, `width`, `height`, `fps`, `hasAudio`, `videoCodec`, `audioCodec` | числа/текст? | результат `probe` |
-| `proxyKey`, `thumbKey`, `waveformKey`, `audioProxyKey` | text? | похідні; заповнюються контейнером або браузером |
+| `status` | enum `UPLOADING` / `PROCESSING` / `READY` / `FAILED` | у список редактора потрапляють лише `READY` |
+| `durationMs`, `width`, `height`, `fps`, `hasAudio`, `videoCodec`, `audioCodec` | числа/текст? | результат `probe`; додамо разом з контейнерами |
+| `proxyKey`, `thumbKey`, `waveformKey`, `audioProxyKey` | text? | похідні; `proxyKey` і `audioProxyKey` записує браузер через `derived/complete` (ключ рахує сервер), решту — контейнер |
+| `derivedSizeBytes` | BigInt, 0 | сума розмірів похідних у R2; входить у `Project.sizeBytes` і `User.storageUsedBytes` |
 | `tags` | text[] | `PATCH …/assets/:id/meta` |
-| `deletedAt` | timestamptz? | |
+| `deletedAt` | timestamptz? | м'яке видалення: R2-об'єкти (оригінал і похідні) видаляються одразу, квота звільняється на `sizeBytes + derivedSizeBytes` |
 
 Індекс: (`projectId`, `deletedAt`) для `GET …/assets`.
 
@@ -212,8 +213,8 @@ erDiagram
 | `r2Key` | text | |
 | `r2UploadId` | text? | для multipart |
 | `sizeBytes`, `partCount` | | перевірка на `complete` |
-| `status` | enum `PENDING` / `COMPLETED` / `ABORTED` / `EXPIRED` | |
-| `expiresAt` | timestamptz | після цього фонова задача робить abort у R2 |
+| `status` | enum `PENDING` / `COMPLETED` / `ABORTED` / `FAILED` / `EXPIRED` | `FAILED` — файл не пройшов перевірку на `complete` (розмір, вміст, квота) |
+| `expiresAt` | timestamptz | 1 год для одного PUT, 24 год для multipart; після цього фонова задача робить abort у R2 |
 
 ### `ProcessingJob`
 
@@ -233,7 +234,7 @@ erDiagram
 
 ### `Font`
 
-Шрифти користувача: `userId`, `family`, `style`, `weight`, `r2Key`, `sizeBytes`.
+Шрифти користувача: `userId`, `family`, `style`, `weight`, `r2Key`, `sizeBytes`. 🔶 Ідея замовника (2026-10-06, ще вирішує): шрифти прив'язані до користувача, до 50 штук.
 
 ## 6. AI-запуски
 
@@ -422,7 +423,8 @@ Usage reset, як у Codex: обнуляє використане за пото�
 
 ### 8.4 Квота сховища
 
-- Квота — з тарифу **власника** проєкту; рахується з `User.storageUsedBytes`.
+- Квота — з тарифу **власника** проєкту; рахується з `User.storageUsedBytes`. У неї входять оригінали, похідні (`Asset.derivedSizeBytes`; замовник, 2026-10-07), блоби проєктів і тимчасові файли з головної (замовник, 2026-10-06).
+- Квота перевіряється на завантаженні оригіналу (`presign` і `complete`). На запис похідних не перевіряється — вони з'являються лише після прийнятого оригіналу; похідний файл не може бути більшим за оригінал.
 - Перевищення (після даунгрейду або скасування) → поле `User.storageOverSince`: 7 днів на чистку, нові завантаження заблоковані. Потім фонова задача видаляє **проєкти, які найдовше не відкривались** (`Project.lastOpenedAt`), доки не влізе в квоту; перелік — у попередженні заздалегідь.
 - Сторінка `/storage`: проєкти з розміром (`Project.sizeBytes`), видалити проєкт цілком.
 
