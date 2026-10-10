@@ -9,6 +9,7 @@ import {
   moveProjectsToNewFolderAction,
   renameProjectAction,
 } from "@/app/actions/projects";
+import { editorUrl } from "@/shared/lib/editor-url";
 import type { FolderItem } from "@/shared/lib/folder-tree";
 import { formatBytes, formatDuration, formatRelativeDate } from "@/shared/lib/format";
 import { cn } from "@/shared/lib/utils";
@@ -78,6 +79,12 @@ export function ProjectsBrowser({ projects, folder, folders, renameId, initialVi
   function toggle(id: string) {
     if (!selecting || renaming === id) return;
     setPicked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  }
+
+  function openOrToggle(id: string) {
+    if (selecting) return toggle(id);
+    if (renaming === id) return;
+    window.location.assign(editorUrl(id));
   }
 
   function act(task: () => Promise<{ ok: true } | { ok: false; error: string }>, change?: Change) {
@@ -245,8 +252,8 @@ export function ProjectsBrowser({ projects, folder, folders, renameId, initialVi
             return (
               <article
                 key={project.id}
-                onClick={() => toggle(project.id)}
-                className={cn("flex min-w-0 flex-col gap-2", selecting && "cursor-pointer")}
+                onClick={() => openOrToggle(project.id)}
+                className="flex min-w-0 cursor-pointer flex-col gap-2"
               >
                 <div
                   className={cn(
@@ -290,11 +297,10 @@ export function ProjectsBrowser({ projects, folder, folders, renameId, initialVi
                 key={project.id}
                 role="row"
                 aria-selected={selecting ? selected : undefined}
-                onClick={() => toggle(project.id)}
+                onClick={() => openOrToggle(project.id)}
                 className={cn(
-                  "hover:bg-raised rounded-ui grid h-10 grid-cols-[48px_minmax(0,1fr)_80px_80px_80px_120px_24px] items-center gap-4 px-2",
+                  "hover:bg-raised rounded-ui grid h-10 cursor-pointer grid-cols-[48px_minmax(0,1fr)_80px_80px_80px_120px_24px] items-center gap-4 px-2",
                   selected && "bg-raised",
-                  selecting && "cursor-pointer",
                 )}
               >
                 <div className="bg-raised-hover relative h-[27px] w-12 rounded-[2px]">
