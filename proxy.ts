@@ -23,6 +23,7 @@ export function proxy(request: NextRequest) {
 export const config = {
   matcher: [
     "/",
+    "/editor",
     "/projects/:path*",
     "/usage/:path*",
     "/billing/:path*",

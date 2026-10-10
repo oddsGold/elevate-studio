@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 import { authClient } from "@/shared/lib/auth-client";
 import { authErrorMessage } from "@/shared/lib/auth-messages";
+import { isEditorUrl } from "@/shared/lib/editor-url";
 import { isPasswordTooShort, isValidEmail, MIN_PASSWORD_LENGTH } from "@/shared/lib/validation";
 import { Captcha, captchaHeaders, type CaptchaHandle } from "./captcha";
 import { EmailInput } from "./email-input";
@@ -73,7 +74,8 @@ export function AuthForm({
     setPending(true);
     const { error } = await authClient.signIn.email({ email: email.trim(), password });
     if (error) return fail(error);
-    router.replace(callbackUrl);
+    if (isEditorUrl(callbackUrl)) window.location.replace(callbackUrl);
+    else router.replace(callbackUrl);
   }
 
   async function signUp(event: React.FormEvent<HTMLFormElement>) {

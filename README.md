@@ -32,6 +32,20 @@ Files go to Cloudflare R2 in production. Locally `pnpm db:up` also starts [Seawe
 
 Before deploying, switch to R2: create a bucket and an API token in the Cloudflare dashboard, add a CORS rule for the site's domain (methods `PUT`, `GET`, `HEAD`, exposed header `ETag` — browsers need it for multipart uploads) and a lifecycle rule that aborts incomplete multipart uploads, set `R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com` and the other `R2_*` values, and run `pnpm test` against it once.
 
+### Editor
+
+The editor is a separate repository, [Elevate-Studio-Metal](https://github.com/matveift-cmyk/Elevate-Studio-Metal). Its web build is served by this app at `/editor?project=<id>` (signed-in users only); clicking a project on Home or creating a new one opens it there, and the editor's Home button returns to `/`.
+
+The build is not committed (`public/editor/` is in `.gitignore`). To get it locally, check out Metal next to this repository and run:
+
+```bash
+pnpm vendor:editor                 # builds ../Elevate-Studio-Metal and copies it to public/editor/
+pnpm vendor:editor --metal <path>  # Metal checkout elsewhere (or set METAL_DIR)
+pnpm vendor:editor --allow-dirty   # build uncommitted Metal changes
+```
+
+The Metal commit the build came from is written to `public/editor/build.json`.
+
 ## Scripts
 
 | Script                             | What it does                                                                       |
@@ -43,6 +57,7 @@ Before deploying, switch to R2: create a bucket and an API token in the Cloudfla
 | `pnpm db:migrate`                  | create and apply a migration after editing `prisma/schema.prisma`                  |
 | `pnpm db:deploy`                   | apply existing migrations (CI, production)                                         |
 | `pnpm db:studio`                   | browse the database                                                                |
+| `pnpm vendor:editor`               | build the editor from Metal into `public/editor/`                                  |
 | `pnpm auth:generate`               | regenerate Better Auth models in the Prisma schema after changing `server/auth.ts` |
 
 Tests need `pnpm db:up`. They run against a separate `<database>_test` database (created and migrated automatically from `DATABASE_URL`) and wipe it between tests, and against a separate `<bucket>-test` bucket, so your development data is never touched.
