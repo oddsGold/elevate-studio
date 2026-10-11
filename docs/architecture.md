@@ -176,7 +176,7 @@ R2 потребує CORS-правила для домену платформи: 
 
 `GET …/:id/assets` → `{ assets: [...] }` у форматі S1: `id`, `projectId`, `ownerId`, `filename`, `mimeType`, `fileSize`, `r2Key`, `kind` (`video` / `audio` / `image`), `durationMs` / `width` / `height` / `sourceFps` (поки `null`, з'являться з probe, §5), `proxyR2Key`, `audioProxyR2Key`, `thumbR2Key`, `waveformR2Key`, `microProxyR2Key` (завжди `null` — micro-proxy робив лише Mac), `tags`, `createdAt`. Лише файли `READY`, не видалені, у порядку завантаження.
 
-До кожного файлу — **підписані GET-посилання** на 1 год з `Cache-Control: public, max-age=3600`: `sourceUrl` завжди, `proxyUrl`, `audioProxyUrl`, `thumbUrl`, `waveformUrl` — лише коли такий файл є (як у S1). Редактор уже вміє їх оновлювати. Публічного бакета немає.
+До кожного файлу — **підписані GET-посилання** з `Cache-Control: public, max-age=3600`. Посилання підписуються на початок поточного 30-хвилинного вікна й діють 1,5 год, тож у межах вікна посилання на той самий файл не змінюється (редактор не перезапускає відео під час опитування, працює кеш браузера), а після отримання діє ще щонайменше 1 год: `sourceUrl` завжди, `proxyUrl`, `audioProxyUrl`, `thumbUrl`, `waveformUrl` — лише коли такий файл є (як у S1). Редактор уже вміє їх оновлювати. Публічного бакета немає.
 
 - `DELETE …/assets/:assetId` → `{ ok: true }`: видаляє з R2 оригінал і всі похідні, ставить `Asset.deletedAt`, звільняє в квоті розмір оригіналу й похідних.
 - `PATCH …/assets/:assetId/meta { tags }` → `{ asset: { id, tags } }`: повна заміна тегів; чистка як у S1 (обрізання пробілів, без порожніх і довших за 64 символи, без повторів без урахування регістру, максимум 100). Відмінність від S1: `tags` не список → 400 (S1 стирав усі теги).

@@ -10,11 +10,18 @@ import { toEditorAssetDTO } from "./editor-dto";
 export { completeDerived, presignDerived } from "./derived";
 
 export const ASSET_LINK_TTL_SECONDS = 3600;
+export const ASSET_LINK_WINDOW_SECONDS = 1800;
 
-const signedMediaUrl = (key: string) =>
+export function assetLinkSignedAt(now = Date.now()) {
+  const windowMs = ASSET_LINK_WINDOW_SECONDS * 1000;
+  return new Date(Math.floor(now / windowMs) * windowMs);
+}
+
+const signedMediaUrl = (key: string, signedAt: Date) =>
   presignGet(key, {
     cacheControl: DERIVED_MEDIA_CACHE_CONTROL,
-    expiresIn: ASSET_LINK_TTL_SECONDS,
+    expiresIn: ASSET_LINK_TTL_SECONDS + ASSET_LINK_WINDOW_SECONDS,
+    signedAt,
   });
 
 export async function listProjectAssets(userId: string, projectId: string) {
@@ -23,14 +30,16 @@ export async function listProjectAssets(userId: string, projectId: string) {
     where: { projectId: project.id, deletedAt: null, status: "READY" },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
   });
+  const signedAt = assetLinkSignedAt();
+  const sign = (key: string) => signedMediaUrl(key, signedAt);
   return Promise.all(
     assets.map(async (asset) => ({
       ...toEditorAssetDTO(asset),
-      sourceUrl: await signedMediaUrl(asset.sourceKey),
-      ...(asset.proxyKey ? { proxyUrl: await signedMediaUrl(asset.proxyKey) } : {}),
-      ...(asset.audioProxyKey ? { audioProxyUrl: await signedMediaUrl(asset.audioProxyKey) } : {}),
-      ...(asset.thumbKey ? { thumbUrl: await signedMediaUrl(asset.thumbKey) } : {}),
-      ...(asset.waveformKey ? { waveformUrl: await signedMediaUrl(asset.waveformKey) } : {}),
+      sourceUrl: await sign(asset.sourceKey),
+      ...(asset.proxyKey ? { proxyUrl: await sign(asset.proxyKey) } : {}),
+      ...(asset.audioProxyKey ? { audioProxyUrl: await sign(asset.audioProxyKey) } : {}),
+      ...(asset.thumbKey ? { thumbUrl: await sign(asset.thumbKey) } : {}),
+      ...(asset.waveformKey ? { waveformUrl: await sign(asset.waveformKey) } : {}),
     })),
   );
 }
