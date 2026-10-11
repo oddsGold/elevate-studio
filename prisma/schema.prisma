@@ -19,15 +19,16 @@ model User {
   sessions      Session[]
   accounts      Account[]
 
-  storageUsedBytes BigInt        @default(0)
+  storageUsedBytes BigInt          @default(0)
   subscription     Subscription?
   usagePeriods     UsagePeriod[]
   projects         Project[]
   folders          Folder[]
   editSessions     EditSession[]
-  assets           Asset[]       @relation("AssetOwner")
-  uploadedAssets   Asset[]       @relation("AssetUploader")
+  assets           Asset[]         @relation("AssetOwner")
+  uploadedAssets   Asset[]         @relation("AssetUploader")
   uploads          Upload[]
+  processingJobs   ProcessingJob[]
 
   @@unique([email])
   @@map("user")
@@ -149,26 +150,27 @@ model UsagePeriod {
 }
 
 model Project {
-  id            String        @id @default(cuid())
-  ownerId       String
-  owner         User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  name          String
-  thumbKey      String?
-  dataKey       String?
-  dataRevision  Int           @default(0)
-  dataSizeBytes Int           @default(0)
-  schemaVersion Int?
-  sizeBytes     BigInt        @default(0)
-  durationMs    Int?
-  clipCount     Int?
-  folderId      String?
-  folder        Folder?       @relation(fields: [folderId], references: [id], onDelete: SetNull)
-  lastOpenedAt  DateTime?
-  deletedAt     DateTime?
-  createdAt     DateTime      @default(now())
-  updatedAt     DateTime      @updatedAt
-  editSessions  EditSession[]
-  assets        Asset[]
+  id             String          @id @default(cuid())
+  ownerId        String
+  owner          User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name           String
+  thumbKey       String?
+  dataKey        String?
+  dataRevision   Int             @default(0)
+  dataSizeBytes  Int             @default(0)
+  schemaVersion  Int?
+  sizeBytes      BigInt          @default(0)
+  durationMs     Int?
+  clipCount      Int?
+  folderId       String?
+  folder         Folder?         @relation(fields: [folderId], references: [id], onDelete: SetNull)
+  lastOpenedAt   DateTime?
+  deletedAt      DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  editSessions   EditSession[]
+  assets         Asset[]
+  processingJobs ProcessingJob[]
 
   @@index([ownerId, deletedAt, updatedAt])
   @@index([folderId])
@@ -221,13 +223,13 @@ enum AssetStatus {
 }
 
 model Asset {
-  id               String      @id @default(cuid())
+  id               String          @id @default(cuid())
   projectId        String
-  project          Project     @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project          Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
   ownerId          String
-  owner            User        @relation("AssetOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  owner            User            @relation("AssetOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   uploadedById     String
-  uploadedBy       User        @relation("AssetUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
+  uploadedBy       User            @relation("AssetUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
   kind             AssetKind
   originalName     String
   mimeType         String
@@ -237,13 +239,14 @@ model Asset {
   audioProxyKey    String?
   thumbKey         String?
   waveformKey      String?
-  derivedSizeBytes BigInt      @default(0)
-  status           AssetStatus @default(UPLOADING)
-  tags             String[]    @default([])
+  derivedSizeBytes BigInt          @default(0)
+  status           AssetStatus     @default(UPLOADING)
+  tags             String[]        @default([])
   deletedAt        DateTime?
-  createdAt        DateTime    @default(now())
-  updatedAt        DateTime    @updatedAt
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
   upload           Upload?
+  processingJobs   ProcessingJob[]
 
   @@index([projectId, deletedAt])
   @@index([ownerId])
@@ -276,4 +279,41 @@ model Upload {
 
   @@index([userId, status])
   @@map("upload")
+}
+
+enum ProcessingJobType {
+  THUMBNAIL
+  WAVEFORM
+  PROXY
+}
+
+enum ProcessingJobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+model ProcessingJob {
+  id         String              @id @default(cuid())
+  assetId    String
+  asset      Asset               @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  projectId  String
+  project    Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId     String
+  user       User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type       ProcessingJobType
+  status     ProcessingJobStatus @default(QUEUED)
+  attempts   Int                 @default(0)
+  error      String?
+  startedAt  DateTime?
+  finishedAt DateTime?
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+
+  @@index([projectId, status])
+  @@index([assetId, status])
+  @@index([userId])
+  @@map("processing_job")
 }
