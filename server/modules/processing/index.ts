@@ -43,3 +43,5 @@ export async function queueAssetProcessing(asset: {
   if (jobs.length > 0) await dispatchJobs(jobs);
   return jobs;
 }
+
+export { completeProcessingJob, processingOutputKey } from "./complete";
