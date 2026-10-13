@@ -1,3 +1,6 @@
+packages:
+  - media-worker
+
 onlyBuiltDependencies:
   - "@prisma/engines"
   - esbuild

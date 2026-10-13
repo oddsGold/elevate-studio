@@ -6,6 +6,7 @@ import { createProject } from "@/server/modules/projects";
 import { signProcessingRequest } from "@/server/modules/processing/signature";
 import { createUser, resetDatabase } from "@/test/db";
 import { POST as complete } from "./[id]/complete/route";
+import { POST as claim } from "./claim/route";
 
 vi.mock("@/server/modules/processing/dispatch", () => ({ dispatchJobs: vi.fn() }));
 
@@ -129,5 +130,51 @@ describe("POST /api/internal/jobs/:id/complete", () => {
 
     expect(response.status).toBe(422);
     expect(await response.json()).toMatchObject({ code: "OUTPUT_MISSING" });
+  });
+});
+
+describe("POST /api/internal/jobs/claim", () => {
+  function callClaim(body: string, signed = true) {
+    const timestamp = String(now());
+    const request = new NextRequest("http://localhost/api/internal/jobs/claim", {
+      method: "POST",
+      body,
+      headers: {
+        "content-type": "application/json",
+        "x-elevate-timestamp": timestamp,
+        ...(signed
+          ? { "x-elevate-signature": signProcessingRequest(SECRET, timestamp, body) }
+          : {}),
+      },
+    });
+    return claim(request, { params: Promise.resolve({}) });
+  }
+
+  it("starts the jobs when the call is signed", async () => {
+    const job = await createJob();
+    const body = JSON.stringify({ jobIds: [job.id] });
+
+    expect((await callClaim(body, false)).status).toBe(401);
+    expect(await prisma.processingJob.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({
+      status: "QUEUED",
+    });
+
+    const response = await callClaim(body);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      asset: { id: job.assetId, kind: "VIDEO" },
+      source: expect.stringContaining("http"),
+      jobs: [{ id: job.id, type: "WAVEFORM", upload: { url: expect.stringContaining("http") } }],
+    });
+    expect(await prisma.processingJob.findUniqueOrThrow({ where: { id: job.id } })).toMatchObject({
+      status: "RUNNING",
+    });
+  });
+
+  it("answers 400 for invalid bodies and 404 for unknown jobs", async () => {
+    expect((await callClaim("not json")).status).toBe(400);
+    expect((await callClaim(JSON.stringify({ jobIds: [] }))).status).toBe(400);
+    expect((await callClaim(JSON.stringify({ jobIds: ["missing"] }))).status).toBe(404);
   });
 });

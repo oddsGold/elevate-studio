@@ -30,9 +30,9 @@ const DERIVED_FILES: Record<DerivedKind, { name: string; mimeType: string; field
   };
 
 export const PROCESSED_FILES = {
-  thumbnail: { name: "thumb.jpg", field: "thumbKey" },
-  waveform: { name: "waveform.pek", field: "waveformKey" },
-} as const satisfies Record<string, { name: string; field: DerivedField }>;
+  thumbnail: { name: "thumb.jpg", mimeType: "image/jpeg", field: "thumbKey" },
+  waveform: { name: "waveform.pek", mimeType: "application/octet-stream", field: "waveformKey" },
+} as const satisfies Record<string, { name: string; mimeType: string; field: DerivedField }>;
 
 const derivedKeysOf = (asset: Pick<Asset, DerivedField>) =>
   DERIVED_FIELDS.map((field) => asset[field]).filter((key): key is string => !!key);

@@ -224,9 +224,9 @@ erDiagram
 | `assetId`, `projectId`, `userId` | → | `userId` — чий ліміт списується; видаляються разом із файлом, проєктом, користувачем |
 | `type` | enum `THUMBNAIL` / `WAVEFORM` / `PROXY` | зараз ставляться `THUMBNAIL` і `WAVEFORM` (відео — обидві, аудіо — `WAVEFORM`, зображення — нічого); `PROXY` — для серверного проксі |
 | `status` | enum `QUEUED` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` | `CANCELLED` — файл видалено до завершення |
-| `attempts` | int | |
+| `attempts` | int | скільки разів контейнер брав задачу (`claim`) |
 | `error` | text? | текст помилки від контейнера |
-| `startedAt`, `finishedAt` | timestamptz? | тривалість → собівартість (`UsageEntry`) |
+| `startedAt`, `finishedAt` | timestamptz? | `startedAt` — останній `claim`, `finishedAt` — `complete`; тривалість → собівартість (`UsageEntry`) |
 
 Індекси: (`projectId`, `status`), (`assetId`, `status`), `userId`. Ту саму задачу двічі не ставимо: постановка йде в транзакції з `pg_advisory_xact_lock` на файл і створює лише типи, яких немає серед `QUEUED` / `RUNNING` (частковий унікальний індекс Prisma не описує в схемі). Інші типи (`PROBE`, `SCENES`, `LOUDNESS`, `TRANSCRIBE`), `progress` і `result` додамо, коли з'являться відповідні задачі; задачі без файлу (`assetId` необов'язковий) — теж тоді.
 

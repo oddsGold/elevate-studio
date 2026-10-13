@@ -24,7 +24,7 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["**/*.test.ts", "**/*.test.tsx"],
-    exclude: ["node_modules/**", ".next/**"],
+    exclude: ["node_modules/**", ".next/**", "media-worker/**"],
     globalSetup: ["./test/global-setup.ts"],
     fileParallelism: false,
   },

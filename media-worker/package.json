@@ -1,0 +1,16 @@
+{
+  "name": "elevate-media-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "container:build": "docker build --platform linux/amd64 -t elevate-media-worker container"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "^5",
+    "vitest": "^5.0.2"
+  }
+}

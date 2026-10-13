@@ -102,4 +102,5 @@ export async function reprocessProjectAsset(userId: string, projectId: string, a
   return { id: asset.id, processing };
 }
 
+export { claimProcessingJobs } from "./claim";
 export { completeProcessingJob, processingOutputKey } from "./complete";
