@@ -6,7 +6,7 @@ import { PROCESSED_FILES, saveDerivedKey } from "@/server/modules/assets/derived
 import { assetDerivedKey, headObject } from "@/server/storage";
 import { jobCompleteSchema } from "@/shared/schemas/processing";
 
-const OUTPUTS: Partial<
+export const PROCESSING_OUTPUTS: Partial<
   Record<ProcessingJobType, (typeof PROCESSED_FILES)[keyof typeof PROCESSED_FILES]>
 > = {
   THUMBNAIL: PROCESSED_FILES.thumbnail,
@@ -19,7 +19,7 @@ export function processingOutputKey(
   asset: Pick<Asset, "id" | "projectId" | "ownerId">,
   type: ProcessingJobType,
 ) {
-  const output = OUTPUTS[type];
+  const output = PROCESSING_OUTPUTS[type];
   return output ? assetDerivedKey(asset.ownerId, asset.projectId, asset.id, output.name) : null;
 }
 
@@ -51,7 +51,7 @@ export async function completeProcessingJob(jobId: string, input: unknown) {
     return finishJob(job.id, { status: "FAILED", error: result.error });
   }
 
-  const output = OUTPUTS[job.type];
+  const output = PROCESSING_OUTPUTS[job.type];
   if (!output) {
     throw unprocessable("This job type can't be completed yet", { code: "JOB_TYPE_UNSUPPORTED" });
   }

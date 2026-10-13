@@ -1,6 +1,7 @@
 import "server-only";
 import { prisma } from "@/server/db";
 import { notFound } from "@/server/http/errors";
+import { assetsProcessing } from "@/server/modules/processing";
 import { requireOwnedProject } from "@/server/modules/projects";
 import { DERIVED_MEDIA_CACHE_CONTROL, deleteObjects, presignGet } from "@/server/storage";
 import { assetTagsSchema } from "@/shared/schemas/asset";
@@ -32,9 +33,11 @@ export async function listProjectAssets(userId: string, projectId: string) {
   });
   const signedAt = assetLinkSignedAt();
   const sign = (key: string) => signedMediaUrl(key, signedAt);
+  const processing = await assetsProcessing(assets);
   return Promise.all(
     assets.map(async (asset) => ({
       ...toEditorAssetDTO(asset),
+      processing: processing.get(asset.id)!,
       sourceUrl: await sign(asset.sourceKey),
       ...(asset.proxyKey ? { proxyUrl: await sign(asset.proxyKey) } : {}),
       ...(asset.audioProxyKey ? { audioProxyUrl: await sign(asset.audioProxyKey) } : {}),

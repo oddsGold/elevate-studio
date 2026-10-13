@@ -111,7 +111,7 @@ _Схема бази даних — окремо, у [`database.md`](./database.
 | Завантаження | `POST /api/upload/presign`, `POST /api/upload/complete`, `POST /api/upload/abort` (§4.2) | ✅ так |
 | Файли проєкту | `GET …/:id/assets`, `DELETE …/assets/:assetId`, `PATCH …/assets/:assetId/meta` (§4.3) | ✅ так |
 | Похідні з браузера | `POST …/assets/:assetId/derived/{presign,complete}` (§4.4) | ✅ так |
-| Статус обробки | `GET …/:id/assets?since=…` або `GET /api/jobs?projectId=…` (новий, §5.4) | так |
+| Статус обробки | поле `processing` у `GET …/:id/assets`, `POST …/assets/:assetId/process` (§5.4) | так |
 | Сесія редагування | `POST/DELETE …/:id/session` | так, лише попередження (`database.md` §4 `EditSession`) |
 | Шрифти | `GET /api/editor/fonts` | імовірно |
 | AI-чат | `POST /api/ai/chat/turn`, `POST /api/ai/chat/tool-result`, `GET /api/ai/runs/:id` (§6.3) | так |
@@ -174,7 +174,7 @@ R2 потребує CORS-правила для домену платформи: 
 
 ### 4.3 Читання файлів
 
-`GET …/:id/assets` → `{ assets: [...] }` у форматі S1: `id`, `projectId`, `ownerId`, `filename`, `mimeType`, `fileSize`, `r2Key`, `kind` (`video` / `audio` / `image`), `durationMs` / `width` / `height` / `sourceFps` (поки `null`, з'являться з probe, §5), `proxyR2Key`, `audioProxyR2Key`, `thumbR2Key`, `waveformR2Key`, `microProxyR2Key` (завжди `null` — micro-proxy робив лише Mac), `tags`, `createdAt`. Лише файли `READY`, не видалені, у порядку завантаження.
+`GET …/:id/assets` → `{ assets: [...] }` у форматі S1: `id`, `projectId`, `ownerId`, `filename`, `mimeType`, `fileSize`, `r2Key`, `kind` (`video` / `audio` / `image`), `durationMs` / `width` / `height` / `sourceFps` (поки `null`, з'являться з probe, §5), `proxyR2Key`, `audioProxyR2Key`, `thumbR2Key`, `waveformR2Key`, `microProxyR2Key` (завжди `null` — micro-proxy робив лише Mac), `tags`, `createdAt`, `processing` (`pending` / `done` / `failed`, §5.4; поля немає в S1). Лише файли `READY`, не видалені, у порядку завантаження.
 
 До кожного файлу — **підписані GET-посилання** з `Cache-Control: public, max-age=3600`. Посилання підписуються на початок поточного 30-хвилинного вікна й діють 1,5 год, тож у межах вікна посилання на той самий файл не змінюється (редактор не перезапускає відео під час опитування, працює кеш браузера), а після отримання діє ще щонайменше 1 год: `sourceUrl` завжди, `proxyUrl`, `audioProxyUrl`, `thumbUrl`, `waveformUrl` — лише коли такий файл є (як у S1). Редактор уже вміє їх оновлювати. Публічного бакета немає.
 
@@ -251,6 +251,11 @@ upload complete (Vercel)
 ### 5.4 Як редактор дізнається про прогрес
 
 Зараз прогрес приходить з Mac через WebSocket (`scenes:progress`, `transcript:status`, оновлення похідних). **Для MVP пропонуємо polling**: редактор раз на 2–5 с питає статус активних задач проєкту, поки вони не завершаться. Так уже зроблено для `link-imports`, і це не потребує постійних з'єднань на Vercel. SSE можна додати пізніше без зміни решти схеми. Рішення за замовником (питання §9.3).
+
+**Зроблено (M2.3):**
+
+- `GET …/:id/assets` — у кожного файлу `processing`: `pending` — є задача `QUEUED` / `RUNNING`; `failed` — немає активних, а остання задача якогось потрібного типу `FAILED` / `CANCELLED`; `done` — усе інше (зокрема зображення і файли без задач). Дивимось лише на останню задачу кожного типу, який потрібен цьому виду файлу (відео — `THUMBNAIL` + `WAVEFORM`, аудіо — `WAVEFORM`). Редактор опитує список, поки є `pending`.
+- `POST …/assets/:assetId/process` (сесія, власник проєкту) — повторна обробка: ставить задачі лише тих типів, результату яких у файлу ще немає (`thumbKey` / `waveformKey` порожні) і які зараз не в роботі, тож повторні виклики не дублюють задач. Відповідь: `{ asset: { id, processing } }`. Файл чужий, видалений або ще не `READY` → 404.
 
 ## 6. AI-чат і AI-фічі
 

@@ -87,9 +87,10 @@ describe("listProjectAssets", () => {
       waveformR2Key: null,
       tags: [],
       createdAt: expect.any(String),
+      processing: "pending",
       sourceUrl: expect.any(String),
     });
-    expect(assets[1]).toMatchObject({ kind: "image", filename: "Logo.png" });
+    expect(assets[1]).toMatchObject({ kind: "image", filename: "Logo.png", processing: "done" });
 
     const url = new URL(assets[0].sourceUrl);
     expect(url.searchParams.get("X-Amz-Expires")).toBe("5400");

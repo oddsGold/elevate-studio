@@ -7,6 +7,7 @@ import { createUser, resetDatabase } from "@/test/db";
 import { POST as completeDerived } from "./[id]/assets/[assetId]/derived/complete/route";
 import { POST as presignDerived } from "./[id]/assets/[assetId]/derived/presign/route";
 import { PATCH as patchAssetMeta } from "./[id]/assets/[assetId]/meta/route";
+import { POST as processAsset } from "./[id]/assets/[assetId]/process/route";
 import { DELETE as deleteAsset } from "./[id]/assets/[assetId]/route";
 import { GET as listAssets } from "./[id]/assets/route";
 import { POST as completeData } from "./[id]/data/complete/route";
@@ -77,6 +78,9 @@ describe("editor projects API", () => {
         request("/api/editor/projects/x/assets/y/derived/complete", { method: "POST" }),
         { params: Promise.resolve({ id: "x", assetId: "y" }) },
       ),
+      processAsset(request("/api/editor/projects/x/assets/y/process", { method: "POST" }), {
+        params: Promise.resolve({ id: "x", assetId: "y" }),
+      }),
       patchProject(request("/api/editor/projects/x", { method: "PATCH", body: {} }), withId("x")),
       presignData(request("/api/editor/projects/x/data/presign", { method: "POST" }), withId("x")),
       completeData(
@@ -243,6 +247,18 @@ describe("editor projects API", () => {
       params,
     );
     expect(missing.status).toBe(404);
+  });
+
+  it("answers 404 when processing a missing file", async () => {
+    const user = await signIn();
+    const project = await createProject(user.id, "Promo");
+
+    const response = await processAsset(
+      request(`/api/editor/projects/${project.id}/assets/missing/process`, { method: "POST" }),
+      { params: Promise.resolve({ id: project.id, assetId: "missing" }) },
+    );
+
+    expect(response.status).toBe(404);
   });
 
   it("answers 400 for an invalid derived file request and 404 for a missing file", async () => {
