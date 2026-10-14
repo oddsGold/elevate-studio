@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "elevate-media-worker",
+  "main": "worker/src/index.ts",
+  "compatibility_date": "2026-10-01",
+  "observability": { "enabled": true },
+  "containers": [
+    {
+      "class_name": "MediaJob",
+      "scheduling_policy": "default",
+      "image": "./container/Dockerfile",
+      "image_build_context": "./container",
+      "instance_type": "standard-1",
+      "max_instances": 20,
+    },
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "MEDIA_JOBS", "class_name": "MediaJob" }],
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MediaJob"] }],
+  "vars": {
+    "JOB_TIMEOUT_SECONDS": "1800",
+  },
+}

@@ -220,17 +220,18 @@ R2 потребує CORS-правила для домену платформи: 
 ```
 upload complete (Vercel)
   → INSERT job (status=queued) у БД
-  → POST на Cloudflare Worker (підпис HMAC)
-      → Queue
-          → consumer Worker → Container (ffmpeg)
-               читає оригінал з R2, пише результат у R2
-          → POST /api/internal/jobs/:id/complete (підпис HMAC)
+  → POST на Cloudflare Worker /jobs (підпис HMAC)
+      → Durable Object файлу (один на assetId) → Container (ffmpeg)
+           POST /api/internal/jobs/claim → посилання на оригінал і запис
+           читає оригінал з R2, пише результат у R2
+           POST /api/internal/jobs/:id/complete (підпис HMAC)
+      → Durable Object стежить за контейнером: падіння → повтор, таймаут → failed
   → Vercel оновлює job і рядок asset у БД
   → редактор бачить зміну під час наступного опитування (§5.4)
 ```
 
 - Vercel не тримає з'єднання під час обробки: задача ставиться й одразу повертається відповідь.
-- Черга дає повтори з backoff; після N невдач задача переходить у `failed` з текстом помилки.
+- Черги немає: дублі неможливі, бо в кожного файлу один Durable Object і один контейнер за раз; повтори робить Durable Object (до 3 запусків), після них задачі переходять у `failed` з текстом помилки.
 - Задачі ідемпотентні: повторний запуск перезаписує той самий ключ у R2.
 - Внутрішні маршрути (`/api/internal/*`) приймають тільки запити з правильним HMAC-підписом і не доступні з браузера.
 
@@ -241,7 +242,17 @@ upload complete (Vercel)
 - Відповідь: `{ asset: { id, kind, sizeBytes }, source, jobs: [{ id, type, upload: { url, contentType } }] }`. `source` — тимчасове посилання на читання оригіналу, `upload.url` — на запис результату під ключ, який вибрала платформа (`thumb.jpg` — `image/jpeg`, `waveform.pek` — `application/octet-stream`); обидва діють 3 год (`CLAIM_LINK_TTL_SECONDS`). Немає роботи → `source: null, jobs: []`.
 - Тож **у контейнері немає ключів R2** — лише `PROCESSING_HMAC_SECRET`; посилання створюються в момент запуску, а не в момент постановки в чергу, і не протермінуються, поки задача чекає. Код — `server/modules/processing/claim.ts`.
 
-**Контейнер** — пакет `media-worker/` (окремий пакет робочого простору pnpm зі своїми `tsconfig` і тестами; кореневі `tsc` / `vitest` його не перевіряють). Образ `media-worker/container/Dockerfile`: `node:24-alpine` + `ffmpeg` (8.1), код TypeScript запускається Node напряму, без збирання. Вхід — змінні оточення `JOB_IDS` (через кому), `PLATFORM_URL`, `PROCESSING_HMAC_SECRET`. Порядок: `claim` → завантаження оригіналу на диск → `ffprobe` → для кожної задачі результат → запис за посиланням → `complete` (`succeeded` або `failed` з текстом помилки). Мініатюри — 24 кадри по всьому відео, висота 360, ширина стрічки ≤ 16384 px (`thumbnails.ts`); хвиля — формат `.pek` як у Mac (`src/main/fs/waveform.ts`), файл без звуку → порожня хвиля (0 відрізків), а не помилка (`waveform.ts`). Запити до платформи повторюються при 5xx / недоступності (3 спроби). Наприкінці — один рядок JSON у лог з часом кожного кроку (для замірів M5). Код виходу 0 — про всі задачі повідомлено; 1 — не вдалося (немає змінних, `claim` відмовив, платформа недоступна) — це підхопить Worker (M3.2). Локально: `pnpm --dir media-worker container:build`, потім `docker run --rm --platform linux/amd64 -e PLATFORM_URL=http://host.docker.internal:3000 -e PROCESSING_HMAC_SECRET=… -e JOB_IDS=… elevate-media-worker`.
+**Контейнер** — пакет `media-worker/` (окремий пакет робочого простору pnpm зі своїми `tsconfig` і тестами; кореневі `tsc` / `vitest` його не перевіряють). Образ `media-worker/container/Dockerfile`: `node:24-alpine` + `ffmpeg` (8.1), код TypeScript запускається Node напряму, без збирання. Вхід — змінні оточення `JOB_IDS` (через кому), `PLATFORM_URL`, `PROCESSING_HMAC_SECRET`. Порядок: `claim` → завантаження оригіналу на диск → `ffprobe` → для кожної задачі результат → запис за посиланням → `complete` (`succeeded` або `failed` з текстом помилки). Мініатюри — 24 кадри по всьому відео, висота 360, ширина стрічки ≤ 16384 px (`thumbnails.ts`); хвиля — формат `.pek` як у Mac (`src/main/fs/waveform.ts`), файл без звуку → порожня хвиля (0 відрізків), а не помилка (`waveform.ts`). Запити до платформи повторюються при 5xx / недоступності (3 спроби). Наприкінці — один рядок JSON у лог з часом кожного кроку (для замірів M5). Код виходу 0 — про всі задачі повідомлено; 1 — не вдалося (немає змінних, `claim` відмовив, платформа недоступна) — Worker запустить контейнер ще раз. Локально без Worker: `pnpm --dir media-worker container:build`, потім `docker run --rm --platform linux/amd64 -e PLATFORM_URL=http://host.docker.internal:3000 -e PROCESSING_HMAC_SECRET=… -e JOB_IDS=… elevate-media-worker`.
+
+**Worker** — той самий пакет: `media-worker/wrangler.jsonc`, код `media-worker/worker/src/` (власний `tsconfig` з типами Workers). Контейнер — `scheduling_policy: "default"` (стабільний режим, розмір у конфігу: `standard-1`, до 20 одночасно); Durable Object `MediaJob` (SQLite), прив'язка `MEDIA_JOBS`.
+
+- `POST /jobs` — приймає від платформи `{ "assetId": "…", "jobIds": ["…"] }` (1–10 задач), підпис той самий, що в `complete` (`worker/src/signature.ts`, Web Crypto). Немає підпису → 401, інше тіло → 400, інші адреси → 404 / 405, секрет не задано → 404. Відповідь 202 `{ started }`.
+- Задача потрапляє в Durable Object файлу (`MEDIA_JOBS.getByName(assetId)`). Контейнер не працює → запуск з `JOB_IDS`, `PLATFORM_URL` (`CONTAINER_PLATFORM_URL`, якщо задано), `PROCESSING_HMAC_SECRET`. Працює → нові задачі чекають і запускаються одним наступним запуском, коли поточний завершиться.
+- За контейнером стежить `monitor()`: код 0 → готово (про задачі повідомив сам контейнер); інший код або помилка запуску → новий запуск тих самих задач, усього до 3 (`claim` дозволяє повтор, завершені задачі пропускаються); після третього → `complete` з `failed` і текстом (`Media worker exited with code 137`) від імені Worker.
+- Будильник (`alarm`) щохвилини: перевіряє, що контейнер живий (після перезапуску Durable Object знову підключає `monitor()`, а якщо контейнер зник — це падіння), і таймаут `JOB_TIMEOUT_SECONDS` (типово 1800): контейнер зупиняється, задачі → `failed` (`Media worker timed out after … s`) без повтору.
+- Платформа недоступна, коли треба повідомити про `failed` → повтор щохвилини, до 60 разів. Відповідь 4xx — не повторюється.
+- Події Durable Object обробляються строго по черзі, тож таймаут і вихід контейнера не дають двох звітів.
+- Локально: `cp media-worker/.dev.vars.example media-worker/.dev.vars` (секрет — той самий, що в `.env`; контейнер бачить платформу як `host.docker.internal:3000`), потім `pnpm --dir media-worker dev` (`wrangler dev`, потрібен Docker; образ збирається сам) і підписаний `POST http://localhost:8787/jobs`. Поки платформа не надсилає задачі сама (M3.3), запит шлеться вручну.
 
 **Завершення задачі** — `POST /api/internal/jobs/:id/complete`, викликає контейнер:
 

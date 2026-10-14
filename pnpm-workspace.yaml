@@ -5,6 +5,7 @@ onlyBuiltDependencies:
   - "@prisma/engines"
   - esbuild
   - prisma
+  - workerd
 
 ignoredBuiltDependencies:
   - sharp
