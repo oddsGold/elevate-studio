@@ -36,14 +36,19 @@ export async function queueAssetProcessing(
 ) {
   if (types.length === 0) return [];
 
-  const jobs = await prisma.$transaction(async (tx) => {
+  const { created, waiting } = await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${asset.id}))`;
     const active = await tx.processingJob.findMany({
       where: { assetId: asset.id, status: { in: ACTIVE } },
       select: { type: true },
     });
     const missing = types.filter((type) => !active.some((job) => job.type === type));
-    return tx.processingJob.createManyAndReturn({
+    const waiting = await tx.processingJob.updateManyAndReturn({
+      where: { assetId: asset.id, type: { in: types }, status: "QUEUED" },
+      data: { dispatchedAt: new Date() },
+      select: { id: true, assetId: true, type: true },
+    });
+    const created = await tx.processingJob.createManyAndReturn({
       data: missing.map((type) => ({
         assetId: asset.id,
         projectId: asset.projectId,
@@ -52,10 +57,12 @@ export async function queueAssetProcessing(
       })),
       select: { id: true, assetId: true, type: true },
     });
+    return { created, waiting };
   });
 
+  const jobs = [...waiting, ...created];
   if (jobs.length > 0) await dispatchJobs(jobs);
-  return jobs;
+  return created;
 }
 
 export function processingState(
@@ -104,3 +111,4 @@ export async function reprocessProjectAsset(userId: string, projectId: string, a
 
 export { claimProcessingJobs } from "./claim";
 export { completeProcessingJob, processingOutputKey } from "./complete";
+export { sweepProcessingJobs } from "./sweep";

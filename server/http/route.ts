@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { auth, type Session } from "@/server/auth";
 import { env } from "@/server/env";
@@ -66,5 +67,17 @@ export function internalRoute<P extends Params = Params>(handler: Handler<P, { b
       throw badRequest("Invalid JSON");
     }
     return handler(req, { ...ctx, body });
+  });
+}
+
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+export function cronRoute<P extends Params = Params>(handler: Handler<P>) {
+  return route<P>(async (req, ctx) => {
+    const secret = env.CRON_SECRET;
+    if (!secret) throw notFound("Page");
+    const given = req.headers.get("authorization") ?? "";
+    if (!timingSafeEqual(digest(given), digest(`Bearer ${secret}`))) throw unauthorized();
+    return handler(req, ctx);
   });
 }

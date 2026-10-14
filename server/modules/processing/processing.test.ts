@@ -124,7 +124,23 @@ describe("queueAssetProcessing", () => {
 
     expect(await queueAssetProcessing(asset)).toEqual([]);
     expect(await jobsOf(asset.id)).toHaveLength(2);
-    expect(dispatched).toHaveBeenCalledOnce();
+    expect(dispatched).toHaveBeenCalledTimes(2);
+    expect(dispatched).toHaveBeenLastCalledWith([
+      expect.objectContaining({ assetId: asset.id, type: "WAVEFORM" }),
+    ]);
+  });
+
+  it("sends a job that is still waiting again and notes when", async () => {
+    const asset = await createAsset("AUDIO");
+    const [job] = await queueAssetProcessing(asset);
+    const long = new Date(Date.now() - 3600_000);
+    await prisma.processingJob.update({ where: { id: job.id }, data: { dispatchedAt: long } });
+
+    expect(await queueAssetProcessing(asset)).toEqual([]);
+
+    expect(dispatched).toHaveBeenLastCalledWith([job]);
+    const [again] = await jobsOf(asset.id);
+    expect(again.dispatchedAt.getTime()).toBeGreaterThan(long.getTime());
   });
 
   it("queues a job again once the previous one has finished", async () => {
@@ -256,6 +272,21 @@ describe("reprocessProjectAsset", () => {
     expect(result).toEqual({ id: asset.id, processing: "pending" });
     expect((await jobsOf(asset.id)).map((job) => job.type)).toEqual(["WAVEFORM"]);
     expect(dispatched).toHaveBeenCalledOnce();
+  });
+
+  it("sends a job stuck in the queue to the worker again", async () => {
+    const asset = await createAsset("VIDEO");
+    const jobs = await queueAssetProcessing(asset);
+    dispatched.mockClear();
+
+    const result = await reprocessProjectAsset(asset.ownerId, asset.projectId, asset.id);
+
+    expect(result.processing).toBe("pending");
+    expect(await jobsOf(asset.id)).toHaveLength(2);
+    expect(dispatched).toHaveBeenCalledOnce();
+    expect(dispatched.mock.calls[0][0].map((job) => job.id).sort()).toEqual(
+      jobs.map((job) => job.id).sort(),
+    );
   });
 
   it("queues a failed job again but never duplicates an active one", async () => {

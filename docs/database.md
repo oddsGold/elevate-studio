@@ -226,9 +226,10 @@ erDiagram
 | `status` | enum `QUEUED` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` | `CANCELLED` — файл видалено до завершення |
 | `attempts` | int | скільки разів контейнер брав задачу (`claim`) |
 | `error` | text? | текст помилки від контейнера |
+| `dispatchedAt` | timestamptz | коли задачу востаннє надіслали в Worker; за ним прибиральник надсилає ще раз задачі, що зависли в черзі (`architecture.md` §5.2) |
 | `startedAt`, `finishedAt` | timestamptz? | `startedAt` — останній `claim`, `finishedAt` — `complete`; тривалість → собівартість (`UsageEntry`) |
 
-Індекси: (`projectId`, `status`), (`assetId`, `status`), `userId`. Ту саму задачу двічі не ставимо: постановка йде в транзакції з `pg_advisory_xact_lock` на файл і створює лише типи, яких немає серед `QUEUED` / `RUNNING` (частковий унікальний індекс Prisma не описує в схемі). Інші типи (`PROBE`, `SCENES`, `LOUDNESS`, `TRANSCRIBE`), `progress` і `result` додамо, коли з'являться відповідні задачі; задачі без файлу (`assetId` необов'язковий) — теж тоді.
+Індекси: (`projectId`, `status`), (`assetId`, `status`), (`status`, `dispatchedAt`) — для прибиральника, `userId`. Ту саму задачу двічі не ставимо: постановка йде в транзакції з `pg_advisory_xact_lock` на файл і створює лише типи, яких немає серед `QUEUED` / `RUNNING` (частковий унікальний індекс Prisma не описує в схемі). Інші типи (`PROBE`, `SCENES`, `LOUDNESS`, `TRANSCRIBE`), `progress` і `result` додамо, коли з'являться відповідні задачі; задачі без файлу (`assetId` необов'язковий) — теж тоді.
 
 Результат задачі — ключ у полі файлу (`Asset.thumbKey`, `Asset.waveformKey`), розмір — у `derivedSizeBytes`. Стан обробки файлу для редактора (`processing`) не зберігається, а рахується з останньої задачі кожного потрібного типу (`architecture.md` §5.4).
 

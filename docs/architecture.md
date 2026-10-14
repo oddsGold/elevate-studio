@@ -219,8 +219,8 @@ R2 потребує CORS-правила для домену платформи: 
 
 ```
 upload complete (Vercel)
-  → INSERT job (status=queued) у БД
-  → POST на Cloudflare Worker /jobs (підпис HMAC)
+  → INSERT job (status=queued, dispatchedAt=зараз) у БД
+  → POST на Cloudflare Worker /jobs (підпис HMAC, чекаємо ≤ 5 с)
       → Durable Object файлу (один на assetId) → Container (ffmpeg)
            POST /api/internal/jobs/claim → посилання на оригінал і запис
            читає оригінал з R2, пише результат у R2
@@ -228,6 +228,10 @@ upload complete (Vercel)
       → Durable Object стежить за контейнером: падіння → повтор, таймаут → failed
   → Vercel оновлює job і рядок asset у БД
   → редактор бачить зміну під час наступного опитування (§5.4)
+
+Vercel Cron щохвилини → GET /api/cron/processing (прибиральник)
+  → QUEUED, надіслана > 2 хв тому → POST на Worker /jobs ще раз
+  → QUEUED > 2 год / RUNNING > 35 хв → failed
 ```
 
 - Vercel не тримає з'єднання під час обробки: задача ставиться й одразу повертається відповідь.
@@ -252,7 +256,22 @@ upload complete (Vercel)
 - Будильник (`alarm`) щохвилини: перевіряє, що контейнер живий (після перезапуску Durable Object знову підключає `monitor()`, а якщо контейнер зник — це падіння), і таймаут `JOB_TIMEOUT_SECONDS` (типово 1800): контейнер зупиняється, задачі → `failed` (`Media worker timed out after … s`) без повтору.
 - Платформа недоступна, коли треба повідомити про `failed` → повтор щохвилини, до 60 разів. Відповідь 4xx — не повторюється.
 - Події Durable Object обробляються строго по черзі, тож таймаут і вихід контейнера не дають двох звітів.
-- Локально: `cp media-worker/.dev.vars.example media-worker/.dev.vars` (секрет — той самий, що в `.env`; контейнер бачить платформу як `host.docker.internal:3000`), потім `pnpm --dir media-worker dev` (`wrangler dev`, потрібен Docker; образ збирається сам) і підписаний `POST http://localhost:8787/jobs`. Поки платформа не надсилає задачі сама (M3.3), запит шлеться вручну.
+- Локально: `cp media-worker/.dev.vars.example media-worker/.dev.vars` (секрет — той самий, що в `.env`; контейнер бачить платформу як `host.docker.internal:3000`), потім `pnpm --dir media-worker dev` (`wrangler dev`, потрібен Docker; образ збирається сам). У `.env` платформи — `MEDIA_WORKER_URL="http://localhost:8787"`, тоді задачі надсилаються самі після завантаження.
+
+**Надсилання задач** — `server/modules/processing/dispatch.ts`. Платформа шле задачі в Worker одразу після постановки (`queueAssetProcessing`): по одному підписаному `POST {MEDIA_WORKER_URL}/jobs` на файл (до 10 задач у запиті, більше — кількома запитами), чекає відповідь не довше 5 с. Worker не відповів або відповів помилкою → це лише рядок у лозі, завантаження все одно успішне; задачу підбере прибиральник. `MEDIA_WORKER_URL` не задано → нічого не надсилається (локальна розробка без Worker); якщо задано, потрібен і `PROCESSING_HMAC_SECRET`.
+
+- `dispatchedAt` — коли задачу востаннє віддали Worker (ставиться перед відправкою, тож невдала спроба теж рахується).
+- Повторна обробка (`POST …/process`) надсилає ще раз і задачі, що вже стоять у черзі (`QUEUED`), — кнопка допомагає й тоді, коли задача «застрягла». Дублів не буде: Durable Object файлу ігнорує задачі, які вже виконує або тримає в черзі.
+
+**Прибиральник** — `GET /api/cron/processing` (`server/modules/processing/sweep.ts`), Vercel Cron щохвилини (`vercel.json`, план Pro). Захист — заголовок `Authorization: Bearer <CRON_SECRET>`, його Vercel додає сам, якщо в проєкті є змінна `CRON_SECRET` (≥ 32 символи); інший заголовок → 401, секрет не задано → 404. За один прохід:
+
+- задачі `QUEUED` видалених файлів → `CANCELLED`;
+- `QUEUED`, створені понад 2 год тому → `FAILED` «Media worker did not pick up the job» (Worker довго недоступний — файл показує `failed`, і користувач може повторити обробку, а не бачить вічне очікування);
+- `RUNNING`, у яких `startedAt` понад 35 хв тому (таймаут Worker 30 хв + запас) → `FAILED` «Media worker stopped responding» — страховка на випадок, якщо Worker сам не повідомив;
+- `QUEUED`, надіслані понад 2 хв тому → надсилаються ще раз, до 100 задач за прохід. `dispatchedAt` оновлюється одним умовним `UPDATE … RETURNING`, тож два прибиральники, що збіглися в часі, не надсилають ту саму задачу двічі (Vercel може викликати cron двічі або пропустити — обидва випадки безпечні).
+- Відповідь: `{ enabled, cancelled, failed, resent, unsent }`; без `MEDIA_WORKER_URL` → `{ enabled: false }` і нічого не змінюється.
+- Таймаут Worker (`JOB_TIMEOUT_SECONDS` у `wrangler.jsonc`, 1800) і поріг `RUNNING_LIMIT_MS` (35 хв) пов'язані: збільшуючи перший, збільшуйте й другий.
+- Локально Vercel Cron не працює; прохід запускається вручну: `curl -H "authorization: Bearer $CRON_SECRET" localhost:3000/api/cron/processing`.
 
 **Завершення задачі** — `POST /api/internal/jobs/:id/complete`, викликає контейнер:
 
