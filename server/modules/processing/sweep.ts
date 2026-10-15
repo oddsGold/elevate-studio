@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@/server/db";
-import { dispatchJobs, mediaWorkerConfigured } from "./dispatch";
+import { type DispatchedJob, dispatchJobs, mediaWorkerConfigured } from "./dispatch";
 
 export const REDISPATCH_AFTER_MS = 2 * 60_000;
 export const QUEUED_LIMIT_MS = 2 * 3600_000;
@@ -34,12 +34,16 @@ export async function sweepProcessingJobs(now = new Date()) {
     },
   });
 
-  const waiting = await prisma.processingJob.updateManyAndReturn({
-    where: { status: "QUEUED", dispatchedAt: { lt: before(REDISPATCH_AFTER_MS) } },
-    data: { dispatchedAt: now },
-    select: { id: true, assetId: true, type: true },
-    limit: SWEEP_BATCH,
-  });
+  const waiting = await prisma.$queryRaw<DispatchedJob[]>`
+    UPDATE "processing_job" SET "dispatchedAt" = ${now}, "updatedAt" = ${new Date()}
+    WHERE "id" IN (
+      SELECT "id" FROM "processing_job"
+      WHERE "status" = 'QUEUED' AND "dispatchedAt" < ${before(REDISPATCH_AFTER_MS)}
+      ORDER BY "dispatchedAt"
+      LIMIT ${SWEEP_BATCH}
+      FOR UPDATE SKIP LOCKED
+    )
+    RETURNING "id", "assetId", "type"::text`;
   const sent = await dispatchJobs(waiting);
 
   return {
