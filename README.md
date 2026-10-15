@@ -46,6 +46,8 @@ pnpm vendor:editor --allow-dirty   # build uncommitted Metal changes
 
 The Metal commit the build came from is written to `public/editor/build.json`.
 
+Deployments build the editor from the Metal commit pinned in [`editor.json`](editor.json): `pnpm vendor:editor --from-git` fetches that commit, installs its dependencies and builds it. To ship a newer editor, change `commit` there in a pull request. The fetch uses `METAL_DEPLOY_KEY`, the private half of a read-only deploy key on the Metal repository; without it, git uses your own credentials.
+
 ## Scripts
 
 | Script                             | What it does                                                                       |
@@ -97,3 +99,18 @@ proxy.ts           redirects signed-out visitors away from private pages
 ## Branches
 
 Git Flow: `main` is production, `develop` is integration. Work in `feature/*` branches off `develop` and open pull requests into `develop`. CI runs format, lint, typecheck, tests, migrations and a build on every PR.
+
+## Deployment
+
+Two Vercel projects deploy this repository: staging (production branch `develop`) and production (production branch `main`). Each has its own Neon database branch, R2 bucket and media worker. Only production deployments of each project are built (`ignoreCommand` in `vercel.json`); other branches get CI only.
+
+The build (`scripts/vercel-build.sh`) builds the editor from `editor.json`, runs `next build`, then applies migrations with `pnpm db:deploy`. Functions run in `pdx1`, next to the database.
+
+Environment variables on Vercel, besides the ones in `.env.example`:
+
+| Variable                | Value                                                                 |
+| ----------------------- | --------------------------------------------------------------------- |
+| `DATABASE_URL`          | Neon connection string with pooling (`-pooler` host), used by the app |
+| `DATABASE_URL_UNPOOLED` | Neon connection string without pooling, used by migrations            |
+| `METAL_DEPLOY_KEY`      | private key of the Metal deploy key, for building the editor          |
+| `MEDIA_WORKER_URL`      | the media worker of the same environment (`…-staging` for staging)    |
