@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ZodError } from "zod";
 import { prisma } from "@/server/db";
 import { ApiError } from "@/server/http/errors";
@@ -7,7 +7,7 @@ import { completeUpload, presignUpload } from "@/server/modules/uploads";
 import { deleteObjects, headObject } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
 import { mediaFile } from "@/test/media";
-import { deleteProjectAsset, listProjectAssets, setAssetTags } from "./index";
+import { assetLinkSignedAt, deleteProjectAsset, listProjectAssets, setAssetTags } from "./index";
 
 const uploaded: string[] = [];
 
@@ -49,6 +49,10 @@ beforeEach(async () => {
   await resetDatabase();
 });
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 afterAll(async () => {
   await deleteObjects(uploaded);
   await prisma.$disconnect();
@@ -83,12 +87,13 @@ describe("listProjectAssets", () => {
       waveformR2Key: null,
       tags: [],
       createdAt: expect.any(String),
+      processing: "pending",
       sourceUrl: expect.any(String),
     });
-    expect(assets[1]).toMatchObject({ kind: "image", filename: "Logo.png" });
+    expect(assets[1]).toMatchObject({ kind: "image", filename: "Logo.png", processing: "done" });
 
     const url = new URL(assets[0].sourceUrl);
-    expect(url.searchParams.get("X-Amz-Expires")).toBe("3600");
+    expect(url.searchParams.get("X-Amz-Expires")).toBe("5400");
     const response = await fetch(assets[0].sourceUrl);
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("public, max-age=3600");
@@ -121,6 +126,26 @@ describe("listProjectAssets", () => {
     expect(assets.map((a) => a.id)).toEqual([ready.assetId]);
   });
 
+  it("keeps the same links for half an hour and signs new ones after that", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Promo");
+    await upload(user.id, project.id, "Clip.mp4", "video/mp4");
+    const linkAt = async (time: string) => {
+      vi.setSystemTime(new Date(time));
+      const [asset] = await listProjectAssets(user.id, project.id);
+      return asset.sourceUrl;
+    };
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const first = await linkAt("2026-10-11T10:00:00Z");
+    expect(await linkAt("2026-10-11T10:29:59Z")).toBe(first);
+    expect(new URL(first).searchParams.get("X-Amz-Date")).toBe("20261011T100000Z");
+
+    const next = await linkAt("2026-10-11T10:30:00Z");
+    expect(next).not.toBe(first);
+    expect(new URL(next).searchParams.get("X-Amz-Date")).toBe("20261011T103000Z");
+  });
+
   it("answers 404 for other people's and deleted projects", async () => {
     const user = await createUser();
     const other = await createUser();
@@ -131,6 +156,17 @@ describe("listProjectAssets", () => {
     expect(await failure(listProjectAssets(other.id, project.id))).toMatchObject({ status: 404 });
     expect(await failure(listProjectAssets(user.id, removed.id))).toMatchObject({ status: 404 });
     expect(await listProjectAssets(user.id, project.id)).toEqual([]);
+  });
+});
+
+describe("assetLinkSignedAt", () => {
+  it("rounds the time down to the start of the half-hour window", () => {
+    expect(assetLinkSignedAt(Date.parse("2026-10-11T10:29:59.999Z")).toISOString()).toBe(
+      "2026-10-11T10:00:00.000Z",
+    );
+    expect(assetLinkSignedAt(Date.parse("2026-10-11T10:30:00Z")).toISOString()).toBe(
+      "2026-10-11T10:30:00.000Z",
+    );
   });
 });
 

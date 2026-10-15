@@ -82,7 +82,12 @@ export function presignPut(
 
 export function presignGet(
   key: string,
-  options: { downloadName?: string; cacheControl?: string; expiresIn?: number } = {},
+  options: {
+    downloadName?: string;
+    cacheControl?: string;
+    expiresIn?: number;
+    signedAt?: Date;
+  } = {},
 ) {
   return getSignedUrl(
     client(),
@@ -94,7 +99,10 @@ export function presignGet(
         : undefined,
       ResponseCacheControl: options.cacheControl,
     }),
-    { expiresIn: options.expiresIn ?? DEFAULT_LINK_TTL_SECONDS },
+    {
+      expiresIn: options.expiresIn ?? DEFAULT_LINK_TTL_SECONDS,
+      signingDate: options.signedAt,
+    },
   );
 }
 

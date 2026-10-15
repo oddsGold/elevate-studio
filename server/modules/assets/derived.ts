@@ -21,13 +21,18 @@ export const DERIVED_UPLOAD_TTL_SECONDS = 3600;
 const SAVE_ATTEMPTS = 3;
 
 const DERIVED_FIELDS = ["proxyKey", "audioProxyKey", "thumbKey", "waveformKey"] as const;
-type DerivedField = (typeof DERIVED_FIELDS)[number];
+export type DerivedField = (typeof DERIVED_FIELDS)[number];
 
 const DERIVED_FILES: Record<DerivedKind, { name: string; mimeType: string; field: DerivedField }> =
   {
     proxy: { name: "proxy.mp4", mimeType: "video/mp4", field: "proxyKey" },
     audio: { name: "audio.m4a", mimeType: "audio/mp4", field: "audioProxyKey" },
   };
+
+export const PROCESSED_FILES = {
+  thumbnail: { name: "thumb.jpg", mimeType: "image/jpeg", field: "thumbKey" },
+  waveform: { name: "waveform.pek", mimeType: "application/octet-stream", field: "waveformKey" },
+} as const satisfies Record<string, { name: string; mimeType: string; field: DerivedField }>;
 
 const derivedKeysOf = (asset: Pick<Asset, DerivedField>) =>
   DERIVED_FIELDS.map((field) => asset[field]).filter((key): key is string => !!key);
@@ -39,6 +44,9 @@ export const assetFileKeys = (asset: Asset) => [
   asset.sourceKey,
   ...derivedKeysOf(asset),
   ...DERIVED_KINDS.map((kind) => derivedKey(asset, kind)),
+  ...Object.values(PROCESSED_FILES).map(({ name }) =>
+    assetDerivedKey(asset.ownerId, asset.projectId, asset.id, name),
+  ),
 ];
 
 async function discard(key: string) {
@@ -66,7 +74,7 @@ async function storedSize(keys: string[]) {
   return heads.reduce((sum, head) => sum + BigInt(head?.size ?? 0), 0n);
 }
 
-async function saveDerivedKey(asset: Asset, field: DerivedField, key: string | null) {
+export async function saveDerivedKey(asset: Asset, field: DerivedField, key: string | null) {
   let current: Asset | null = asset;
   for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
     if (attempt > 0) {

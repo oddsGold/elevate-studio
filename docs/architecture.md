@@ -111,7 +111,7 @@ _Схема бази даних — окремо, у [`database.md`](./database.
 | Завантаження | `POST /api/upload/presign`, `POST /api/upload/complete`, `POST /api/upload/abort` (§4.2) | ✅ так |
 | Файли проєкту | `GET …/:id/assets`, `DELETE …/assets/:assetId`, `PATCH …/assets/:assetId/meta` (§4.3) | ✅ так |
 | Похідні з браузера | `POST …/assets/:assetId/derived/{presign,complete}` (§4.4) | ✅ так |
-| Статус обробки | `GET …/:id/assets?since=…` або `GET /api/jobs?projectId=…` (новий, §5.4) | так |
+| Статус обробки | поле `processing` у `GET …/:id/assets`, `POST …/assets/:assetId/process` (§5.4) | так |
 | Сесія редагування | `POST/DELETE …/:id/session` | так, лише попередження (`database.md` §4 `EditSession`) |
 | Шрифти | `GET /api/editor/fonts` | імовірно |
 | AI-чат | `POST /api/ai/chat/turn`, `POST /api/ai/chat/tool-result`, `GET /api/ai/runs/:id` (§6.3) | так |
@@ -174,9 +174,9 @@ R2 потребує CORS-правила для домену платформи: 
 
 ### 4.3 Читання файлів
 
-`GET …/:id/assets` → `{ assets: [...] }` у форматі S1: `id`, `projectId`, `ownerId`, `filename`, `mimeType`, `fileSize`, `r2Key`, `kind` (`video` / `audio` / `image`), `durationMs` / `width` / `height` / `sourceFps` (поки `null`, з'являться з probe, §5), `proxyR2Key`, `audioProxyR2Key`, `thumbR2Key`, `waveformR2Key`, `microProxyR2Key` (завжди `null` — micro-proxy робив лише Mac), `tags`, `createdAt`. Лише файли `READY`, не видалені, у порядку завантаження.
+`GET …/:id/assets` → `{ assets: [...] }` у форматі S1: `id`, `projectId`, `ownerId`, `filename`, `mimeType`, `fileSize`, `r2Key`, `kind` (`video` / `audio` / `image`), `durationMs` / `width` / `height` / `sourceFps` (поки `null`, з'являться з probe, §5), `proxyR2Key`, `audioProxyR2Key`, `thumbR2Key`, `waveformR2Key`, `microProxyR2Key` (завжди `null` — micro-proxy робив лише Mac), `tags`, `createdAt`, `processing` (`pending` / `done` / `failed`, §5.4; поля немає в S1). Лише файли `READY`, не видалені, у порядку завантаження.
 
-До кожного файлу — **підписані GET-посилання** на 1 год з `Cache-Control: public, max-age=3600`: `sourceUrl` завжди, `proxyUrl`, `audioProxyUrl`, `thumbUrl`, `waveformUrl` — лише коли такий файл є (як у S1). Редактор уже вміє їх оновлювати. Публічного бакета немає.
+До кожного файлу — **підписані GET-посилання** з `Cache-Control: public, max-age=3600`. Посилання підписуються на початок поточного 30-хвилинного вікна й діють 1,5 год, тож у межах вікна посилання на той самий файл не змінюється (редактор не перезапускає відео під час опитування, працює кеш браузера), а після отримання діє ще щонайменше 1 год: `sourceUrl` завжди, `proxyUrl`, `audioProxyUrl`, `thumbUrl`, `waveformUrl` — лише коли такий файл є (як у S1). Редактор уже вміє їх оновлювати. Публічного бакета немає.
 
 - `DELETE …/assets/:assetId` → `{ ok: true }`: видаляє з R2 оригінал і всі похідні, ставить `Asset.deletedAt`, звільняє в квоті розмір оригіналу й похідних.
 - `PATCH …/assets/:assetId/meta { tags }` → `{ asset: { id, tags } }`: повна заміна тегів; чистка як у S1 (обрізання пробілів, без порожніх і довших за 64 символи, без повторів без урахування регістру, максимум 100). Відмінність від S1: `tags` не список → 400 (S1 стирав усі теги).
@@ -205,8 +205,8 @@ R2 потребує CORS-правила для домену платформи: 
 | Задача | Інструмент | Коли запускається | Результат |
 |---|---|---|---|
 | `probe` | ffprobe | після upload | тривалість, fps, розмір, кодеки → БД |
-| `thumbnail` | ffmpeg | після probe | `thumb.jpg` → R2 |
-| `waveform` | ffmpeg | після probe (є аудіо) | `waveform.json` / бінарний масив піків → R2 |
+| `thumbnail` | ffmpeg | після probe | `thumb.jpg` — стрічка 24 кадри в ряд, висота 360 px, ширина стрічки не більше 16 384 px → R2 |
+| `waveform` | ffmpeg | після probe (є аудіо) | `waveform.pek` (бінарний масив піків) → R2 |
 | `proxy` | ffmpeg | після probe, якщо браузер не зробив проксі сам | `proxy.mp4`, `audioProxy` → R2 |
 | `scenes` | ffmpeg `scdet` | після upload або на запит | список склейок → БД/R2 |
 | `loudness` | ffmpeg `volumedetect` | на запит (`audio:peakDbfs`) | значення → БД |
@@ -219,20 +219,73 @@ R2 потребує CORS-правила для домену платформи: 
 
 ```
 upload complete (Vercel)
-  → INSERT job (status=queued) у БД
-  → POST на Cloudflare Worker (підпис HMAC)
-      → Queue
-          → consumer Worker → Container (ffmpeg)
-               читає оригінал з R2, пише результат у R2
-          → POST /api/internal/jobs/:id/complete (підпис HMAC)
+  → INSERT job (status=queued, dispatchedAt=зараз) у БД
+  → POST на Cloudflare Worker /jobs (підпис HMAC, чекаємо ≤ 5 с)
+      → Durable Object файлу (один на assetId) → Container (ffmpeg)
+           POST /api/internal/jobs/claim → посилання на оригінал і запис
+           читає оригінал з R2, пише результат у R2
+           POST /api/internal/jobs/:id/complete (підпис HMAC)
+      → Durable Object стежить за контейнером: падіння → повтор, таймаут → failed
   → Vercel оновлює job і рядок asset у БД
   → редактор бачить зміну під час наступного опитування (§5.4)
+
+Vercel Cron щохвилини → GET /api/cron/processing (прибиральник)
+  → QUEUED, надіслана > 2 хв тому → POST на Worker /jobs ще раз
+  → QUEUED > 2 год / RUNNING > 35 хв → failed
 ```
 
 - Vercel не тримає з'єднання під час обробки: задача ставиться й одразу повертається відповідь.
-- Черга дає повтори з backoff; після N невдач задача переходить у `failed` з текстом помилки.
+- Черги немає: дублі неможливі, бо в кожного файлу один Durable Object і один контейнер за раз; повтори робить Durable Object (до 3 запусків), після них задачі переходять у `failed` з текстом помилки.
 - Задачі ідемпотентні: повторний запуск перезаписує той самий ключ у R2.
 - Внутрішні маршрути (`/api/internal/*`) приймають тільки запити з правильним HMAC-підписом і не доступні з браузера.
+
+**Отримання задачі** — `POST /api/internal/jobs/claim`, викликає контейнер на старті (той самий підпис, що й `complete`, нижче):
+
+- Тіло: `{ "jobIds": ["…"] }` — 1–10 задач **одного файлу** (один запуск контейнера обробляє файл цілком, оригінал завантажується раз). Задачі різних файлів → 422 `JOBS_FROM_DIFFERENT_FILES`; невідома задача → 404; інше тіло → 400.
+- Задачі `QUEUED` / `RUNNING` з підтримуваним типом (`THUMBNAIL`, `WAVEFORM`) → `RUNNING`, `startedAt` = зараз, `attempts` + 1 (повторний `claim` після збою дозволено). Завершені задачі й `PROXY` пропускаються. Файл видалено → активні задачі `CANCELLED`, роботи немає.
+- Відповідь: `{ asset: { id, kind, sizeBytes }, source, jobs: [{ id, type, upload: { url, contentType } }] }`. `source` — тимчасове посилання на читання оригіналу, `upload.url` — на запис результату під ключ, який вибрала платформа (`thumb.jpg` — `image/jpeg`, `waveform.pek` — `application/octet-stream`); обидва діють 3 год (`CLAIM_LINK_TTL_SECONDS`). Немає роботи → `source: null, jobs: []`.
+- Тож **у контейнері немає ключів R2** — лише `PROCESSING_HMAC_SECRET`; посилання створюються в момент запуску, а не в момент постановки в чергу, і не протермінуються, поки задача чекає. Код — `server/modules/processing/claim.ts`.
+
+**Контейнер** — пакет `media-worker/` (окремий пакет робочого простору pnpm зі своїми `tsconfig` і тестами; кореневі `tsc` / `vitest` його не перевіряють). Образ `media-worker/container/Dockerfile`: `node:24-alpine` + `ffmpeg` (8.1), код TypeScript запускається Node напряму, без збирання. Вхід — змінні оточення `JOB_IDS` (через кому), `PLATFORM_URL`, `PROCESSING_HMAC_SECRET`. Порядок: `claim` → завантаження оригіналу на диск → `ffprobe` → для кожної задачі результат → запис за посиланням → `complete` (`succeeded` або `failed` з текстом помилки). Мініатюри — 24 кадри по всьому відео, висота 360, ширина стрічки ≤ 16384 px (`thumbnails.ts`); хвиля — формат `.pek` як у Mac (`src/main/fs/waveform.ts`), файл без звуку → порожня хвиля (0 відрізків), а не помилка (`waveform.ts`). Запити до платформи повторюються при 5xx / недоступності (3 спроби). Наприкінці — один рядок JSON у лог з часом кожного кроку (для замірів M5). Код виходу 0 — про всі задачі повідомлено; 1 — не вдалося (немає змінних, `claim` відмовив, платформа недоступна) — Worker запустить контейнер ще раз. Локально без Worker: `pnpm --dir media-worker container:build`, потім `docker run --rm --platform linux/amd64 -e PLATFORM_URL=http://host.docker.internal:3000 -e PROCESSING_HMAC_SECRET=… -e JOB_IDS=… elevate-media-worker`.
+
+**Worker** — той самий пакет: `media-worker/wrangler.jsonc`, код `media-worker/worker/src/` (власний `tsconfig` з типами Workers). Контейнер — `scheduling_policy: "default"` (стабільний режим, розмір у конфігу: `standard-1`, до 20 одночасно); Durable Object `MediaJob` (SQLite), прив'язка `MEDIA_JOBS`.
+
+- `POST /jobs` — приймає від платформи `{ "assetId": "…", "jobIds": ["…"] }` (1–10 задач), підпис той самий, що в `complete` (`worker/src/signature.ts`, Web Crypto). Немає підпису → 401, інше тіло → 400, інші адреси → 404 / 405, секрет не задано → 404. Відповідь 202 `{ started }`.
+- Задача потрапляє в Durable Object файлу (`MEDIA_JOBS.getByName(assetId)`). Контейнер не працює → запуск з `JOB_IDS`, `PLATFORM_URL` (`CONTAINER_PLATFORM_URL`, якщо задано), `PROCESSING_HMAC_SECRET`. Працює → нові задачі чекають і запускаються одним наступним запуском, коли поточний завершиться.
+- За контейнером стежить `monitor()`: код 0 → готово (про задачі повідомив сам контейнер); інший код або помилка запуску → новий запуск тих самих задач, усього до 3 (`claim` дозволяє повтор, завершені задачі пропускаються); після третього → `complete` з `failed` і текстом (`Media worker exited with code 137`) від імені Worker.
+- Будильник (`alarm`) щохвилини: перевіряє, що контейнер живий (після перезапуску Durable Object знову підключає `monitor()`, а якщо контейнер зник — це падіння), і таймаут `JOB_TIMEOUT_SECONDS` (типово 1800): контейнер зупиняється, задачі → `failed` (`Media worker timed out after … s`) без повтору.
+- Платформа недоступна, коли треба повідомити про `failed` → повтор щохвилини, до 60 разів. Відповідь 4xx — не повторюється.
+- Події Durable Object обробляються строго по черзі, тож таймаут і вихід контейнера не дають двох звітів.
+- Середовища (`env` у `wrangler.jsonc`): `staging` → Worker `elevate-media-worker-staging` (до 3 контейнерів одночасно), `production` → `elevate-media-worker` (до 20). Код і образ однакові; різняться ім'я, адреса на `workers.dev`, власні Durable Objects і контейнери та секрети. Верхній рівень конфігу (`elevate-media-worker-local`) — лише для `wrangler dev`.
+- Деплой — `.github/workflows/media-worker.yml`: пуш у `develop` → `staging`, у `main` → `production`, лише якщо змінилось щось у `media-worker/` (або вручну — `workflow_dispatch`). Кроки: типи й тести пакета → `wrangler deploy --env …` (образ збирається на машині GitHub, `linux/amd64`, і завантажується в реєстр Cloudflare) з токеном `CLOUDFLARE_API_TOKEN` із секретів репозиторію. Два деплої однієї гілки одночасно не йдуть; тести впали → деплою немає.
+- `PLATFORM_URL` і `PROCESSING_HMAC_SECRET` — **секрети в кабінеті Cloudflare** (Workers → Worker → Settings → Variables and Secrets), не в git і не в GitHub; деплой їх не стирає. У кожного середовища свій секрет HMAC — той самий, що в змінних відповідного середовища Vercel. Після деплою workflow перевіряє, що обидва секрети є, і показує попередження, якщо ні (без них задачі не обробляються).
+- Тести й типи `media-worker` перевіряє і звичайний CI (`ci.yml`).
+- Локально: `cp media-worker/.dev.vars.example media-worker/.dev.vars` (секрет — той самий, що в `.env`; контейнер бачить платформу як `host.docker.internal:3000`), потім `pnpm --dir media-worker dev` (`wrangler dev`, потрібен Docker; образ збирається сам). У `.env` платформи — `MEDIA_WORKER_URL="http://localhost:8787"`, тоді задачі надсилаються самі після завантаження.
+
+**Надсилання задач** — `server/modules/processing/dispatch.ts`. Платформа шле задачі в Worker одразу після постановки (`queueAssetProcessing`): по одному підписаному `POST {MEDIA_WORKER_URL}/jobs` на файл (до 10 задач у запиті, більше — кількома запитами), чекає відповідь не довше 5 с. Worker не відповів або відповів помилкою → це лише рядок у лозі, завантаження все одно успішне; задачу підбере прибиральник. `MEDIA_WORKER_URL` не задано → нічого не надсилається (локальна розробка без Worker); якщо задано, потрібен і `PROCESSING_HMAC_SECRET`.
+
+- `dispatchedAt` — коли задачу востаннє віддали Worker (ставиться перед відправкою, тож невдала спроба теж рахується).
+- Повторна обробка (`POST …/process`) надсилає ще раз і задачі, що вже стоять у черзі (`QUEUED`), — кнопка допомагає й тоді, коли задача «застрягла». Дублів не буде: Durable Object файлу ігнорує задачі, які вже виконує або тримає в черзі.
+
+**Прибиральник** — `GET /api/cron/processing` (`server/modules/processing/sweep.ts`), Vercel Cron щохвилини (`vercel.json`, план Pro). Захист — заголовок `Authorization: Bearer <CRON_SECRET>`, його Vercel додає сам, якщо в проєкті є змінна `CRON_SECRET` (≥ 32 символи); інший заголовок → 401, секрет не задано → 404. За один прохід:
+
+- задачі `QUEUED` видалених файлів → `CANCELLED`;
+- `QUEUED`, створені понад 2 год тому → `FAILED` «Media worker did not pick up the job» (Worker довго недоступний — файл показує `failed`, і користувач може повторити обробку, а не бачить вічне очікування);
+- `RUNNING`, у яких `startedAt` понад 35 хв тому (таймаут Worker 30 хв + запас) → `FAILED` «Media worker stopped responding» — страховка на випадок, якщо Worker сам не повідомив;
+- `QUEUED`, надіслані понад 2 хв тому → надсилаються ще раз, до 100 задач за прохід. `dispatchedAt` оновлюється одним `UPDATE … RETURNING` з `FOR UPDATE SKIP LOCKED` (найстаріші першими), тож два прибиральники, що збіглися в часі, не надсилають ту саму задачу двічі (Vercel може викликати cron двічі або пропустити — обидва випадки безпечні).
+- Відповідь: `{ enabled, cancelled, failed, resent, unsent }`; без `MEDIA_WORKER_URL` → `{ enabled: false }` і нічого не змінюється.
+- Таймаут Worker (`JOB_TIMEOUT_SECONDS` у `wrangler.jsonc`, 1800) і поріг `RUNNING_LIMIT_MS` (35 хв) пов'язані: збільшуючи перший, збільшуйте й другий.
+- Локально Vercel Cron не працює; прохід запускається вручну: `curl -H "authorization: Bearer $CRON_SECRET" localhost:3000/api/cron/processing`.
+
+**Завершення задачі** — `POST /api/internal/jobs/:id/complete`, викликає контейнер:
+
+- Підпис: `x-elevate-timestamp` — unix-секунди, `x-elevate-signature` — HMAC-SHA256 у hex (малі літери) від рядка `<timestamp>.<тіло запиту як є>` з секретом `PROCESSING_HMAC_SECRET` (≥ 32 символи; спільний з Worker). Немає заголовків, підпис не той або час відрізняється більш ніж на 5 хв → 401. Секрет не задано → маршрут вимкнено (404). Код підпису — `server/modules/processing/signature.ts`, Worker повторює його.
+- Тіло: `{ "status": "succeeded" }` або `{ "status": "failed", "error": "…" }` (1–2000 символів), інакше 400. Відповідь: `{ job: { id, status } }`.
+- **Ключ результату вибирає платформа**, контейнер його не передає: `…/assets/<assetId>/thumb.jpg` → `Asset.thumbKey`, `…/waveform.pek` → `Asset.waveformKey` (`processingOutputKey`; контейнер отримує посилання на запис під цей ключ у `claim`).
+- `succeeded`: платформа перевіряє файл у R2 (немає → 422 `OUTPUT_MISSING`, задача не змінюється, контейнер може повторити), записує ключ і рахує розмір у `derivedSizeBytes` та в сховище проєкту й користувача — так само, як похідні з браузера (§4.4); задача → `SUCCEEDED`. Файл уже видалено → задача `CANCELLED`. `PROXY` ще не підтримується → 422 `JOB_TYPE_UNSUPPORTED`.
+- `failed`: задача → `FAILED` з текстом помилки.
+- Невідома задача → 404. Завершена задача (`SUCCEEDED` / `FAILED` / `CANCELLED`) → 200 без змін, тож повтори безпечні; зміна статусу умовна, одночасні виклики не рахують файл двічі.
+- Видалення файлу прибирає з R2 і `thumb.jpg` / `waveform.pek`, навіть якщо контейнер записав їх, але ще не повідомив.
 
 ### 5.3 Ресурси й вартість
 
@@ -241,6 +294,11 @@ upload complete (Vercel)
 ### 5.4 Як редактор дізнається про прогрес
 
 Зараз прогрес приходить з Mac через WebSocket (`scenes:progress`, `transcript:status`, оновлення похідних). **Для MVP пропонуємо polling**: редактор раз на 2–5 с питає статус активних задач проєкту, поки вони не завершаться. Так уже зроблено для `link-imports`, і це не потребує постійних з'єднань на Vercel. SSE можна додати пізніше без зміни решти схеми. Рішення за замовником (питання §9.3).
+
+**Зроблено (M2.3):**
+
+- `GET …/:id/assets` — у кожного файлу `processing`: `pending` — є задача `QUEUED` / `RUNNING`; `failed` — немає активних, а остання задача якогось потрібного типу `FAILED` / `CANCELLED`; `done` — усе інше (зокрема зображення і файли без задач). Дивимось лише на останню задачу кожного типу, який потрібен цьому виду файлу (відео — `THUMBNAIL` + `WAVEFORM`, аудіо — `WAVEFORM`). Редактор опитує список, поки є `pending`.
+- `POST …/assets/:assetId/process` (сесія, власник проєкту) — повторна обробка: ставить задачі лише тих типів, результату яких у файлу ще немає (`thumbKey` / `waveformKey` порожні) і які зараз не в роботі, тож повторні виклики не дублюють задач. Відповідь: `{ asset: { id, processing } }`. Файл чужий, видалений або ще не `READY` → 404.
 
 ## 6. AI-чат і AI-фічі
 
@@ -372,7 +430,7 @@ POST /api/ai/pipeline {projectId, style}
 - R2 без публічного доступу; усе через підписані посилання з коротким терміном.
 - Перевірка доступу (у MVP — власник; після запуску шерингу — і запрошений з потрібною роллю) на кожному маршруті, що приймає `projectId` / `assetId`.
 - Системні промпти, схеми інструментів і ключі провайдерів — лише на сервері (§6).
-- Окремі середовища: `production` і `preview` (гілки PR на Vercel з окремою гілкою БД у Neon).
+- Окремі середовища: `main` — лише прод, `develop` — тестове середовище (своя база Neon, свій Worker), робочі гілки — лише CI, нікуди не викладаються. Функції Vercel — у регіоні `pdx1` (Oregon), поруч із базою Neon (`vercel.json`).
 - CI: lint, typecheck, тести, міграції Prisma (`migrate deploy`, не `db push` — в Elevate 2.0 третина моделей не має міграцій). Для налаштування CI і захисту `main` потрібні права Admin/Maintain на репозиторій.
 - Логи й помилки: Vercel logs + Sentry (або аналог) для платформи й редактора.
 

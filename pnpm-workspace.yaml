@@ -1,7 +1,11 @@
+packages:
+  - media-worker
+
 onlyBuiltDependencies:
   - "@prisma/engines"
   - esbuild
   - prisma
+  - workerd
 
 ignoredBuiltDependencies:
   - sharp

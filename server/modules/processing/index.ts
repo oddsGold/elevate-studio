@@ -1,0 +1,114 @@
+import "server-only";
+import { prisma } from "@/server/db";
+import type {
+  Asset,
+  AssetKind,
+  ProcessingJobStatus,
+  ProcessingJobType,
+} from "@/server/generated/prisma/client";
+import { notFound } from "@/server/http/errors";
+import { requireOwnedProject } from "@/server/modules/projects";
+import { PROCESSING_OUTPUTS } from "./complete";
+import { dispatchJobs } from "./dispatch";
+
+const JOB_TYPES: Record<AssetKind, ProcessingJobType[]> = {
+  VIDEO: ["THUMBNAIL", "WAVEFORM"],
+  AUDIO: ["WAVEFORM"],
+  IMAGE: [],
+};
+
+const ACTIVE: ProcessingJobStatus[] = ["QUEUED", "RUNNING"];
+
+export type AssetProcessing = "pending" | "done" | "failed";
+
+export function processingJobTypes(kind: AssetKind) {
+  return JOB_TYPES[kind];
+}
+
+export async function queueAssetProcessing(
+  asset: {
+    id: string;
+    projectId: string;
+    ownerId: string;
+    kind: AssetKind;
+  },
+  types = processingJobTypes(asset.kind),
+) {
+  if (types.length === 0) return [];
+
+  const { created, waiting } = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${asset.id}))`;
+    const active = await tx.processingJob.findMany({
+      where: { assetId: asset.id, status: { in: ACTIVE } },
+      select: { type: true },
+    });
+    const missing = types.filter((type) => !active.some((job) => job.type === type));
+    const waiting = await tx.processingJob.updateManyAndReturn({
+      where: { assetId: asset.id, type: { in: types }, status: "QUEUED" },
+      data: { dispatchedAt: new Date() },
+      select: { id: true, assetId: true, type: true },
+    });
+    const created = await tx.processingJob.createManyAndReturn({
+      data: missing.map((type) => ({
+        assetId: asset.id,
+        projectId: asset.projectId,
+        userId: asset.ownerId,
+        type,
+      })),
+      select: { id: true, assetId: true, type: true },
+    });
+    return { created, waiting };
+  });
+
+  const jobs = [...waiting, ...created];
+  if (jobs.length > 0) await dispatchJobs(jobs);
+  return created;
+}
+
+export function processingState(
+  kind: AssetKind,
+  latest: { type: ProcessingJobType; status: ProcessingJobStatus }[],
+): AssetProcessing {
+  const jobs = latest.filter((job) => processingJobTypes(kind).includes(job.type));
+  if (jobs.some((job) => ACTIVE.includes(job.status))) return "pending";
+  if (jobs.some((job) => job.status === "FAILED" || job.status === "CANCELLED")) return "failed";
+  return "done";
+}
+
+export async function assetsProcessing(assets: Pick<Asset, "id" | "kind">[]) {
+  const latest = await prisma.processingJob.findMany({
+    where: { assetId: { in: assets.map((asset) => asset.id) } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    distinct: ["assetId", "type"],
+    select: { assetId: true, type: true, status: true },
+  });
+  return new Map(
+    assets.map((asset) => [
+      asset.id,
+      processingState(
+        asset.kind,
+        latest.filter((job) => job.assetId === asset.id),
+      ),
+    ]),
+  );
+}
+
+export async function reprocessProjectAsset(userId: string, projectId: string, assetId: string) {
+  const project = await requireOwnedProject(userId, projectId);
+  const asset = await prisma.asset.findFirst({
+    where: { id: assetId, projectId: project.id, deletedAt: null, status: "READY" },
+  });
+  if (!asset) throw notFound("Asset");
+
+  const missing = processingJobTypes(asset.kind).filter((type) => {
+    const output = PROCESSING_OUTPUTS[type];
+    return output && !asset[output.field];
+  });
+  await queueAssetProcessing(asset, missing);
+  const processing = (await assetsProcessing([asset])).get(asset.id)!;
+  return { id: asset.id, processing };
+}
+
+export { claimProcessingJobs } from "./claim";
+export { completeProcessingJob, processingOutputKey } from "./complete";
+export { sweepProcessingJobs } from "./sweep";

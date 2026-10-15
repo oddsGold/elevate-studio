@@ -8,6 +8,7 @@ import {
   unprocessable,
 } from "@/server/http/errors";
 import { assertStorageAvailable, getAccess } from "@/server/modules/access";
+import { queueAssetProcessing } from "@/server/modules/processing";
 import { requireOwnedProject } from "@/server/modules/projects";
 import {
   abortMultipartUpload,
@@ -269,6 +270,12 @@ export async function completeUpload(userId: string, input: unknown) {
     return true;
   });
   if (!completed) throw conflict("Upload is no longer pending", { code: "UPLOAD_NOT_PENDING" });
+
+  try {
+    await queueAssetProcessing(asset);
+  } catch (err) {
+    console.error(`Failed to queue processing of asset ${asset.id}:`, err);
+  }
 
   return {
     fileId: asset.id,

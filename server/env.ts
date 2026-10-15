@@ -28,10 +28,21 @@ const schema = z
     R2_ACCESS_KEY_ID: optional,
     R2_SECRET_ACCESS_KEY: optional,
     R2_BUCKET: optional,
+    PROCESSING_HMAC_SECRET: optional.pipe(
+      z.string().min(32, "PROCESSING_HMAC_SECRET must be at least 32 characters").optional(),
+    ),
+    MEDIA_WORKER_URL: optional.pipe(z.url().optional()),
+    CRON_SECRET: optional.pipe(
+      z.string().min(32, "CRON_SECRET must be at least 32 characters").optional(),
+    ),
   })
   .refine((value) => Boolean(value.TURNSTILE_SITE_KEY) === Boolean(value.TURNSTILE_SECRET_KEY), {
     path: ["TURNSTILE_SECRET_KEY"],
     message: "TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must be set together",
+  })
+  .refine((value) => !value.MEDIA_WORKER_URL || Boolean(value.PROCESSING_HMAC_SECRET), {
+    path: ["PROCESSING_HMAC_SECRET"],
+    message: "MEDIA_WORKER_URL needs PROCESSING_HMAC_SECRET",
   })
   .refine(
     (value) =>

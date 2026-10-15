@@ -1,7 +1,20 @@
 import "server-only";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { auth, type Session } from "@/server/auth";
-import { forbidden, toErrorResponse, unauthorized } from "@/server/http/errors";
+import { env } from "@/server/env";
+import {
+  badRequest,
+  forbidden,
+  notFound,
+  toErrorResponse,
+  unauthorized,
+} from "@/server/http/errors";
+import {
+  SIGNATURE_HEADER,
+  TIMESTAMP_HEADER,
+  verifyProcessingRequest,
+} from "@/server/modules/processing/signature";
 
 type Params = Record<string, string | string[]>;
 type RouteContext<P extends Params> = { params: Promise<P> };
@@ -32,5 +45,39 @@ export function authedRoute<P extends Params = Params>(
     if (!session) throw unauthorized();
     if (options.role && session.user.role !== options.role) throw forbidden();
     return handler(req, { ...ctx, session });
+  });
+}
+
+export function internalRoute<P extends Params = Params>(handler: Handler<P, { body: unknown }>) {
+  return route<P>(async (req, ctx) => {
+    const secret = env.PROCESSING_HMAC_SECRET;
+    if (!secret) throw notFound("Page");
+    const raw = await req.text();
+    const signed = verifyProcessingRequest({
+      secret,
+      timestamp: req.headers.get(TIMESTAMP_HEADER),
+      signature: req.headers.get(SIGNATURE_HEADER),
+      body: raw,
+    });
+    if (!signed) throw unauthorized();
+    let body: unknown;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      throw badRequest("Invalid JSON");
+    }
+    return handler(req, { ...ctx, body });
+  });
+}
+
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+export function cronRoute<P extends Params = Params>(handler: Handler<P>) {
+  return route<P>(async (req, ctx) => {
+    const secret = env.CRON_SECRET;
+    if (!secret) throw notFound("Page");
+    const given = req.headers.get("authorization") ?? "";
+    if (!timingSafeEqual(digest(given), digest(`Bearer ${secret}`))) throw unauthorized();
+    return handler(req, ctx);
   });
 }

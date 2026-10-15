@@ -221,16 +221,17 @@ erDiagram
 | Поле | Тип | Навіщо |
 |---|---|---|
 | `id` | cuid | передається в контейнер і повертається в callback |
-| `assetId?`, `projectId`, `userId` | → | `userId` — чий ліміт списується |
-| `type` | enum `PROBE` / `THUMBNAIL` / `WAVEFORM` / `PROXY` / `SCENES` / `LOUDNESS` / `TRANSCRIBE` / `EXPORT_FINALIZE` | |
-| `status` | enum `QUEUED` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` | |
-| `progress` | int 0–100 | для прогресу в редакторі |
-| `attempts` | int | |
-| `error` | text? | |
-| `result` | jsonb? | невеликий результат (напр. `peakDbfs`); великі — в R2 |
-| `startedAt`, `finishedAt` | timestamptz? | тривалість → собівартість (`UsageEntry`) |
+| `assetId`, `projectId`, `userId` | → | `userId` — чий ліміт списується; видаляються разом із файлом, проєктом, користувачем |
+| `type` | enum `THUMBNAIL` / `WAVEFORM` / `PROXY` | зараз ставляться `THUMBNAIL` і `WAVEFORM` (відео — обидві, аудіо — `WAVEFORM`, зображення — нічого); `PROXY` — для серверного проксі |
+| `status` | enum `QUEUED` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` | `CANCELLED` — файл видалено до завершення |
+| `attempts` | int | скільки разів контейнер брав задачу (`claim`) |
+| `error` | text? | текст помилки від контейнера |
+| `dispatchedAt` | timestamptz | коли задачу востаннє надіслали в Worker; за ним прибиральник надсилає ще раз задачі, що зависли в черзі (`architecture.md` §5.2) |
+| `startedAt`, `finishedAt` | timestamptz? | `startedAt` — останній `claim`, `finishedAt` — `complete`; тривалість → собівартість (`UsageEntry`) |
 
-Індекс: (`projectId`, `status`) для опитування активних задач. Унікальність (`assetId`, `type`) серед незавершених — щоб не ставити ту саму задачу двічі.
+Індекси: (`projectId`, `status`), (`assetId`, `status`), (`status`, `dispatchedAt`) — для прибиральника, `userId`. Ту саму задачу двічі не ставимо: постановка йде в транзакції з `pg_advisory_xact_lock` на файл і створює лише типи, яких немає серед `QUEUED` / `RUNNING` (частковий унікальний індекс Prisma не описує в схемі). Інші типи (`PROBE`, `SCENES`, `LOUDNESS`, `TRANSCRIBE`), `progress` і `result` додамо, коли з'являться відповідні задачі; задачі без файлу (`assetId` необов'язковий) — теж тоді.
+
+Результат задачі — ключ у полі файлу (`Asset.thumbKey`, `Asset.waveformKey`), розмір — у `derivedSizeBytes`. Стан обробки файлу для редактора (`processing`) не зберігається, а рахується з останньої задачі кожного потрібного типу (`architecture.md` §5.4).
 
 ### `Font`
 

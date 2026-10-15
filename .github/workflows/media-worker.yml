@@ -1,0 +1,58 @@
+name: Media worker
+
+on:
+  push:
+    branches: [develop, main]
+    paths:
+      - "media-worker/**"
+      - ".github/workflows/media-worker.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: media-worker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      WORKER_ENV: ${{ github.ref == 'refs/heads/main' && 'production' || 'staging' }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+    defaults:
+      run:
+        working-directory: media-worker
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile --filter elevate-media-worker
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: Deploy
+        run: pnpm exec wrangler deploy --env "$WORKER_ENV"
+
+      - name: Check secrets
+        run: |
+          names=$(pnpm exec wrangler secret list --env "$WORKER_ENV" --format json | jq -r '.[].name')
+          for name in PLATFORM_URL PROCESSING_HMAC_SECRET; do
+            if ! grep -qx "$name" <<< "$names"; then
+              echo "::warning title=Media worker ($WORKER_ENV)::Secret $name is not set. Jobs are not processed until it is set in the Cloudflare dashboard."
+            fi
+          done

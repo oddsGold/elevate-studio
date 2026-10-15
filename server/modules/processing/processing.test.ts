@@ -1,0 +1,347 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { prisma } from "@/server/db";
+import type { AssetKind } from "@/server/generated/prisma/client";
+import { createProject } from "@/server/modules/projects";
+import { completeUpload, presignUpload } from "@/server/modules/uploads";
+import { deleteObjects } from "@/server/storage";
+import { createUser, resetDatabase } from "@/test/db";
+import { mediaFile } from "@/test/media";
+import { dispatchJobs } from "./dispatch";
+import {
+  assetsProcessing,
+  processingJobTypes,
+  processingState,
+  queueAssetProcessing,
+  reprocessProjectAsset,
+} from "./index";
+
+vi.mock("./dispatch", () => ({ dispatchJobs: vi.fn() }));
+
+const dispatched = vi.mocked(dispatchJobs);
+const uploaded: string[] = [];
+
+async function createAsset(kind: AssetKind) {
+  const user = await createUser();
+  const project = await createProject(user.id, "Promo");
+  return prisma.asset.create({
+    data: {
+      projectId: project.id,
+      ownerId: user.id,
+      uploadedById: user.id,
+      kind,
+      originalName: "file",
+      mimeType: "application/octet-stream",
+      sizeBytes: 1n,
+      sourceKey: "unused",
+      status: "READY",
+    },
+  });
+}
+
+async function upload(filename: string, type: string, format: "mp4" | "mp3" | "png") {
+  const user = await createUser();
+  const project = await createProject(user.id, "Promo");
+  const bytes = mediaFile(format, 200);
+  const presigned = await presignUpload(user.id, {
+    filename,
+    mimeType: type,
+    fileSize: bytes.length,
+    targetType: "editor-asset",
+    targetId: project.id,
+  });
+  uploaded.push(presigned.r2Key);
+  if (presigned.multipart) throw new Error("Expected a single upload");
+  const put = await fetch(presigned.presignedUrl, {
+    method: "PUT",
+    body: bytes,
+    headers: { "content-type": type },
+  });
+  expect(put.status).toBe(200);
+  const completed = await completeUpload(user.id, { uploadId: presigned.uploadId });
+  return { ...completed, userId: user.id, projectId: project.id };
+}
+
+const jobsOf = (assetId: string) =>
+  prisma.processingJob.findMany({ where: { assetId }, orderBy: { type: "asc" } });
+
+beforeEach(async () => {
+  await resetDatabase();
+  dispatched.mockReset();
+});
+
+afterAll(async () => {
+  await deleteObjects(uploaded);
+  await prisma.$disconnect();
+});
+
+describe("processingJobTypes", () => {
+  it("makes thumbnails and a waveform for video, a waveform for audio and nothing for images", () => {
+    expect(processingJobTypes("VIDEO")).toEqual(["THUMBNAIL", "WAVEFORM"]);
+    expect(processingJobTypes("AUDIO")).toEqual(["WAVEFORM"]);
+    expect(processingJobTypes("IMAGE")).toEqual([]);
+  });
+});
+
+describe("queueAssetProcessing", () => {
+  it("queues the jobs of a video and sends them to the worker", async () => {
+    const asset = await createAsset("VIDEO");
+
+    const jobs = await queueAssetProcessing(asset);
+
+    expect(await jobsOf(asset.id)).toEqual([
+      expect.objectContaining({
+        type: "THUMBNAIL",
+        status: "QUEUED",
+        projectId: asset.projectId,
+        userId: asset.ownerId,
+        attempts: 0,
+      }),
+      expect.objectContaining({ type: "WAVEFORM", status: "QUEUED" }),
+    ]);
+    expect(dispatched).toHaveBeenCalledExactlyOnceWith(jobs);
+    expect(jobs.map((job) => job.type).sort()).toEqual(["THUMBNAIL", "WAVEFORM"]);
+  });
+
+  it("queues only a waveform for audio and nothing for an image", async () => {
+    const audio = await createAsset("AUDIO");
+    const image = await createAsset("IMAGE");
+
+    await queueAssetProcessing(audio);
+    expect(await queueAssetProcessing(image)).toEqual([]);
+
+    expect((await jobsOf(audio.id)).map((job) => job.type)).toEqual(["WAVEFORM"]);
+    expect(await jobsOf(image.id)).toEqual([]);
+    expect(dispatched).toHaveBeenCalledOnce();
+  });
+
+  it("does not queue a job that is already queued or running", async () => {
+    const asset = await createAsset("VIDEO");
+    await queueAssetProcessing(asset);
+    await prisma.processingJob.updateMany({
+      where: { assetId: asset.id, type: "THUMBNAIL" },
+      data: { status: "RUNNING" },
+    });
+
+    expect(await queueAssetProcessing(asset)).toEqual([]);
+    expect(await jobsOf(asset.id)).toHaveLength(2);
+    expect(dispatched).toHaveBeenCalledTimes(2);
+    expect(dispatched).toHaveBeenLastCalledWith([
+      expect.objectContaining({ assetId: asset.id, type: "WAVEFORM" }),
+    ]);
+  });
+
+  it("sends a job that is still waiting again and notes when", async () => {
+    const asset = await createAsset("AUDIO");
+    const [job] = await queueAssetProcessing(asset);
+    const long = new Date(Date.now() - 3600_000);
+    await prisma.processingJob.update({ where: { id: job.id }, data: { dispatchedAt: long } });
+
+    expect(await queueAssetProcessing(asset)).toEqual([]);
+
+    expect(dispatched).toHaveBeenLastCalledWith([job]);
+    const [again] = await jobsOf(asset.id);
+    expect(again.dispatchedAt.getTime()).toBeGreaterThan(long.getTime());
+  });
+
+  it("queues a job again once the previous one has finished", async () => {
+    const asset = await createAsset("VIDEO");
+    await queueAssetProcessing(asset);
+    await prisma.processingJob.updateMany({
+      where: { assetId: asset.id, type: "WAVEFORM" },
+      data: { status: "FAILED", error: "ffmpeg failed" },
+    });
+
+    const again = await queueAssetProcessing(asset);
+
+    expect(again.map((job) => job.type)).toEqual(["WAVEFORM"]);
+    expect((await jobsOf(asset.id)).map((job) => `${job.type}:${job.status}`).sort()).toEqual([
+      "THUMBNAIL:QUEUED",
+      "WAVEFORM:FAILED",
+      "WAVEFORM:QUEUED",
+    ]);
+  });
+
+  it("queues each job once when called at the same time", async () => {
+    const asset = await createAsset("VIDEO");
+
+    await Promise.all([queueAssetProcessing(asset), queueAssetProcessing(asset)]);
+
+    expect(await jobsOf(asset.id)).toHaveLength(2);
+  });
+});
+
+describe("completeUpload", () => {
+  it("queues processing of an uploaded video", async () => {
+    const clip = await upload("Clip.mp4", "video/mp4", "mp4");
+
+    expect((await jobsOf(clip.fileId)).map((job) => job.type)).toEqual(["THUMBNAIL", "WAVEFORM"]);
+    expect(dispatched).toHaveBeenCalledOnce();
+  });
+
+  it("queues no processing for an uploaded image", async () => {
+    const logo = await upload("Logo.png", "image/png", "png");
+
+    expect(await jobsOf(logo.fileId)).toEqual([]);
+    expect(dispatched).not.toHaveBeenCalled();
+  });
+
+  it("completes the upload even when the jobs cannot be sent", async () => {
+    dispatched.mockRejectedValueOnce(new Error("worker is down"));
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+
+    const song = await upload("Song.mp3", "audio/mpeg", "mp3");
+
+    expect(song.filename).toBe("Song.mp3");
+    const asset = await prisma.asset.findUniqueOrThrow({ where: { id: song.fileId } });
+    expect(asset.status).toBe("READY");
+    expect((await jobsOf(song.fileId)).map((job) => job.type)).toEqual(["WAVEFORM"]);
+  });
+});
+
+describe("processingState", () => {
+  it("is pending while a job runs, failed after a failed job and done otherwise", () => {
+    expect(processingState("VIDEO", [])).toBe("done");
+    expect(processingState("IMAGE", [])).toBe("done");
+    expect(
+      processingState("VIDEO", [
+        { type: "THUMBNAIL", status: "SUCCEEDED" },
+        { type: "WAVEFORM", status: "RUNNING" },
+      ]),
+    ).toBe("pending");
+    expect(
+      processingState("VIDEO", [
+        { type: "THUMBNAIL", status: "FAILED" },
+        { type: "WAVEFORM", status: "QUEUED" },
+      ]),
+    ).toBe("pending");
+    expect(
+      processingState("VIDEO", [
+        { type: "THUMBNAIL", status: "SUCCEEDED" },
+        { type: "WAVEFORM", status: "FAILED" },
+      ]),
+    ).toBe("failed");
+    expect(processingState("AUDIO", [{ type: "WAVEFORM", status: "CANCELLED" }])).toBe("failed");
+    expect(
+      processingState("VIDEO", [
+        { type: "THUMBNAIL", status: "SUCCEEDED" },
+        { type: "WAVEFORM", status: "SUCCEEDED" },
+      ]),
+    ).toBe("done");
+  });
+
+  it("ignores jobs the file kind does not need", () => {
+    expect(processingState("AUDIO", [{ type: "THUMBNAIL", status: "FAILED" }])).toBe("done");
+  });
+});
+
+describe("assetsProcessing", () => {
+  it("looks only at the latest job of each type", async () => {
+    const video = await createAsset("VIDEO");
+    const image = await createAsset("IMAGE");
+    await queueAssetProcessing(video);
+    await prisma.processingJob.updateMany({
+      where: { assetId: video.id },
+      data: { status: "FAILED", error: "ffmpeg failed" },
+    });
+
+    expect(await assetsProcessing([video, image])).toEqual(
+      new Map([
+        [video.id, "failed"],
+        [image.id, "done"],
+      ]),
+    );
+
+    await queueAssetProcessing(video);
+    expect((await assetsProcessing([video])).get(video.id)).toBe("pending");
+
+    await prisma.processingJob.updateMany({
+      where: { assetId: video.id, status: "QUEUED" },
+      data: { status: "SUCCEEDED" },
+    });
+    expect((await assetsProcessing([video])).get(video.id)).toBe("done");
+  });
+});
+
+describe("reprocessProjectAsset", () => {
+  it("queues the jobs whose result is missing", async () => {
+    const asset = await createAsset("VIDEO");
+    await prisma.asset.update({ where: { id: asset.id }, data: { thumbKey: "thumb.jpg" } });
+
+    const result = await reprocessProjectAsset(asset.ownerId, asset.projectId, asset.id);
+
+    expect(result).toEqual({ id: asset.id, processing: "pending" });
+    expect((await jobsOf(asset.id)).map((job) => job.type)).toEqual(["WAVEFORM"]);
+    expect(dispatched).toHaveBeenCalledOnce();
+  });
+
+  it("sends a job stuck in the queue to the worker again", async () => {
+    const asset = await createAsset("VIDEO");
+    const jobs = await queueAssetProcessing(asset);
+    dispatched.mockClear();
+
+    const result = await reprocessProjectAsset(asset.ownerId, asset.projectId, asset.id);
+
+    expect(result.processing).toBe("pending");
+    expect(await jobsOf(asset.id)).toHaveLength(2);
+    expect(dispatched).toHaveBeenCalledOnce();
+    expect(dispatched.mock.calls[0][0].map((job) => job.id).sort()).toEqual(
+      jobs.map((job) => job.id).sort(),
+    );
+  });
+
+  it("queues a failed job again but never duplicates an active one", async () => {
+    const asset = await createAsset("VIDEO");
+    await queueAssetProcessing(asset);
+    await prisma.processingJob.updateMany({
+      where: { assetId: asset.id, type: "THUMBNAIL" },
+      data: { status: "FAILED", error: "ffmpeg failed" },
+    });
+
+    await reprocessProjectAsset(asset.ownerId, asset.projectId, asset.id);
+    await reprocessProjectAsset(asset.ownerId, asset.projectId, asset.id);
+
+    expect((await jobsOf(asset.id)).map((job) => `${job.type}:${job.status}`).sort()).toEqual([
+      "THUMBNAIL:FAILED",
+      "THUMBNAIL:QUEUED",
+      "WAVEFORM:QUEUED",
+    ]);
+  });
+
+  it("queues nothing when every result is there", async () => {
+    const asset = await createAsset("AUDIO");
+    await prisma.asset.update({ where: { id: asset.id }, data: { waveformKey: "waveform.pek" } });
+    const image = await createAsset("IMAGE");
+
+    expect(await reprocessProjectAsset(asset.ownerId, asset.projectId, asset.id)).toEqual({
+      id: asset.id,
+      processing: "done",
+    });
+    expect(await reprocessProjectAsset(image.ownerId, image.projectId, image.id)).toEqual({
+      id: image.id,
+      processing: "done",
+    });
+    expect(dispatched).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 for other people's, deleted and unfinished files", async () => {
+    const asset = await createAsset("VIDEO");
+    const other = await createUser();
+    await expect(reprocessProjectAsset(other.id, asset.projectId, asset.id)).rejects.toMatchObject({
+      status: 404,
+    });
+
+    await prisma.asset.update({ where: { id: asset.id }, data: { status: "UPLOADING" } });
+    await expect(
+      reprocessProjectAsset(asset.ownerId, asset.projectId, asset.id),
+    ).rejects.toMatchObject({ status: 404 });
+
+    await prisma.asset.update({
+      where: { id: asset.id },
+      data: { status: "READY", deletedAt: new Date() },
+    });
+    await expect(
+      reprocessProjectAsset(asset.ownerId, asset.projectId, asset.id),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(await jobsOf(asset.id)).toEqual([]);
+  });
+});
