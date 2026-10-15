@@ -2,6 +2,5 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["pdx1"],
   "buildCommand": "bash scripts/vercel-build.sh",
-  "ignoreCommand": "[ \"$VERCEL_ENV\" != production ]",
   "crons": [{ "path": "/api/cron/processing", "schedule": "* * * * *" }]
 }
