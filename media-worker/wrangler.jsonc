@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "elevate-media-worker",
+  "name": "elevate-media-worker-local",
+  "account_id": "92e8f6812d941797bb3e784f097bbda3",
   "main": "worker/src/index.ts",
   "compatibility_date": "2026-10-01",
   "observability": { "enabled": true },
@@ -20,5 +21,49 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MediaJob"] }],
   "vars": {
     "JOB_TIMEOUT_SECONDS": "1800",
+  },
+  "env": {
+    "staging": {
+      "name": "elevate-media-worker-staging",
+      "workers_dev": true,
+      "preview_urls": false,
+      "containers": [
+        {
+          "class_name": "MediaJob",
+          "scheduling_policy": "default",
+          "image": "./container/Dockerfile",
+          "image_build_context": "./container",
+          "instance_type": "standard-1",
+          "max_instances": 3,
+        },
+      ],
+      "durable_objects": {
+        "bindings": [{ "name": "MEDIA_JOBS", "class_name": "MediaJob" }],
+      },
+      "vars": {
+        "JOB_TIMEOUT_SECONDS": "1800",
+      },
+    },
+    "production": {
+      "name": "elevate-media-worker",
+      "workers_dev": true,
+      "preview_urls": false,
+      "containers": [
+        {
+          "class_name": "MediaJob",
+          "scheduling_policy": "default",
+          "image": "./container/Dockerfile",
+          "image_build_context": "./container",
+          "instance_type": "standard-1",
+          "max_instances": 20,
+        },
+      ],
+      "durable_objects": {
+        "bindings": [{ "name": "MEDIA_JOBS", "class_name": "MediaJob" }],
+      },
+      "vars": {
+        "JOB_TIMEOUT_SECONDS": "1800",
+      },
+    },
   },
 }

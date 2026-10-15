@@ -256,6 +256,10 @@ Vercel Cron щохвилини → GET /api/cron/processing (прибираль�
 - Будильник (`alarm`) щохвилини: перевіряє, що контейнер живий (після перезапуску Durable Object знову підключає `monitor()`, а якщо контейнер зник — це падіння), і таймаут `JOB_TIMEOUT_SECONDS` (типово 1800): контейнер зупиняється, задачі → `failed` (`Media worker timed out after … s`) без повтору.
 - Платформа недоступна, коли треба повідомити про `failed` → повтор щохвилини, до 60 разів. Відповідь 4xx — не повторюється.
 - Події Durable Object обробляються строго по черзі, тож таймаут і вихід контейнера не дають двох звітів.
+- Середовища (`env` у `wrangler.jsonc`): `staging` → Worker `elevate-media-worker-staging` (до 3 контейнерів одночасно), `production` → `elevate-media-worker` (до 20). Код і образ однакові; різняться ім'я, адреса на `workers.dev`, власні Durable Objects і контейнери та секрети. Верхній рівень конфігу (`elevate-media-worker-local`) — лише для `wrangler dev`.
+- Деплой — `.github/workflows/media-worker.yml`: пуш у `develop` → `staging`, у `main` → `production`, лише якщо змінилось щось у `media-worker/` (або вручну — `workflow_dispatch`). Кроки: типи й тести пакета → `wrangler deploy --env …` (образ збирається на машині GitHub, `linux/amd64`, і завантажується в реєстр Cloudflare) з токеном `CLOUDFLARE_API_TOKEN` із секретів репозиторію. Два деплої однієї гілки одночасно не йдуть; тести впали → деплою немає.
+- `PLATFORM_URL` і `PROCESSING_HMAC_SECRET` — **секрети в кабінеті Cloudflare** (Workers → Worker → Settings → Variables and Secrets), не в git і не в GitHub; деплой їх не стирає. У кожного середовища свій секрет HMAC — той самий, що в змінних відповідного середовища Vercel. Після деплою workflow перевіряє, що обидва секрети є, і показує попередження, якщо ні (без них задачі не обробляються).
+- Тести й типи `media-worker` перевіряє і звичайний CI (`ci.yml`).
 - Локально: `cp media-worker/.dev.vars.example media-worker/.dev.vars` (секрет — той самий, що в `.env`; контейнер бачить платформу як `host.docker.internal:3000`), потім `pnpm --dir media-worker dev` (`wrangler dev`, потрібен Docker; образ збирається сам). У `.env` платформи — `MEDIA_WORKER_URL="http://localhost:8787"`, тоді задачі надсилаються самі після завантаження.
 
 **Надсилання задач** — `server/modules/processing/dispatch.ts`. Платформа шле задачі в Worker одразу після постановки (`queueAssetProcessing`): по одному підписаному `POST {MEDIA_WORKER_URL}/jobs` на файл (до 10 задач у запиті, більше — кількома запитами), чекає відповідь не довше 5 с. Worker не відповів або відповів помилкою → це лише рядок у лозі, завантаження все одно успішне; задачу підбере прибиральник. `MEDIA_WORKER_URL` не задано → нічого не надсилається (локальна розробка без Worker); якщо задано, потрібен і `PROCESSING_HMAC_SECRET`.
@@ -268,7 +272,7 @@ Vercel Cron щохвилини → GET /api/cron/processing (прибираль�
 - задачі `QUEUED` видалених файлів → `CANCELLED`;
 - `QUEUED`, створені понад 2 год тому → `FAILED` «Media worker did not pick up the job» (Worker довго недоступний — файл показує `failed`, і користувач може повторити обробку, а не бачить вічне очікування);
 - `RUNNING`, у яких `startedAt` понад 35 хв тому (таймаут Worker 30 хв + запас) → `FAILED` «Media worker stopped responding» — страховка на випадок, якщо Worker сам не повідомив;
-- `QUEUED`, надіслані понад 2 хв тому → надсилаються ще раз, до 100 задач за прохід. `dispatchedAt` оновлюється одним умовним `UPDATE … RETURNING`, тож два прибиральники, що збіглися в часі, не надсилають ту саму задачу двічі (Vercel може викликати cron двічі або пропустити — обидва випадки безпечні).
+- `QUEUED`, надіслані понад 2 хв тому → надсилаються ще раз, до 100 задач за прохід. `dispatchedAt` оновлюється одним `UPDATE … RETURNING` з `FOR UPDATE SKIP LOCKED` (найстаріші першими), тож два прибиральники, що збіглися в часі, не надсилають ту саму задачу двічі (Vercel може викликати cron двічі або пропустити — обидва випадки безпечні).
 - Відповідь: `{ enabled, cancelled, failed, resent, unsent }`; без `MEDIA_WORKER_URL` → `{ enabled: false }` і нічого не змінюється.
 - Таймаут Worker (`JOB_TIMEOUT_SECONDS` у `wrangler.jsonc`, 1800) і поріг `RUNNING_LIMIT_MS` (35 хв) пов'язані: збільшуючи перший, збільшуйте й другий.
 - Локально Vercel Cron не працює; прохід запускається вручну: `curl -H "authorization: Bearer $CRON_SECRET" localhost:3000/api/cron/processing`.
@@ -426,7 +430,7 @@ POST /api/ai/pipeline {projectId, style}
 - R2 без публічного доступу; усе через підписані посилання з коротким терміном.
 - Перевірка доступу (у MVP — власник; після запуску шерингу — і запрошений з потрібною роллю) на кожному маршруті, що приймає `projectId` / `assetId`.
 - Системні промпти, схеми інструментів і ключі провайдерів — лише на сервері (§6).
-- Окремі середовища: `production` і `preview` (гілки PR на Vercel з окремою гілкою БД у Neon).
+- Окремі середовища: `main` — лише прод, `develop` — тестове середовище (своя база Neon, свій Worker), робочі гілки — лише CI, нікуди не викладаються. Функції Vercel — у регіоні `pdx1` (Oregon), поруч із базою Neon (`vercel.json`).
 - CI: lint, typecheck, тести, міграції Prisma (`migrate deploy`, не `db push` — в Elevate 2.0 третина моделей не має міграцій). Для налаштування CI і захисту `main` потрібні права Admin/Maintain на репозиторій.
 - Логи й помилки: Vercel logs + Sentry (або аналог) для платформи й редактора.
 
