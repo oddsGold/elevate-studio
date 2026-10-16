@@ -102,7 +102,7 @@ Git Flow: `main` is production, `develop` is integration. Work in `feature/*` br
 
 ## Deployment
 
-Two Vercel projects deploy this repository: staging (production branch `develop`) and production (production branch `main`). Each has its own Neon database branch, R2 bucket and media worker. Only production deployments of each project are built (`ignoreCommand` in `vercel.json`); other branches get CI only.
+Two Vercel projects deploy this repository: staging (production branch `develop`) and production (production branch `main`). Each has its own Neon database branch, R2 bucket and media worker. Only production deployments of each project are built (Settings → Build and Deployment → Ignored Build Step: "Only build production" in each project); other branches get CI only.
 
 The build (`scripts/vercel-build.sh`) builds the editor from `editor.json`, runs `next build`, then applies migrations with `pnpm db:deploy`. Functions run in `pdx1`, next to the database.
 
