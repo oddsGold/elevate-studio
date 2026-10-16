@@ -36,10 +36,46 @@
           "instance_type": "standard-1",
           "max_instances": 3,
         },
+        {
+          "class_name": "BenchStandard1",
+          "scheduling_policy": "default",
+          "image": "./container/Dockerfile",
+          "image_build_context": "./container",
+          "instance_type": "standard-1",
+          "max_instances": 3,
+        },
+        {
+          "class_name": "BenchStandard2",
+          "scheduling_policy": "default",
+          "image": "./container/Dockerfile",
+          "image_build_context": "./container",
+          "instance_type": "standard-2",
+          "max_instances": 3,
+        },
+        {
+          "class_name": "BenchStandard4",
+          "scheduling_policy": "default",
+          "image": "./container/Dockerfile",
+          "image_build_context": "./container",
+          "instance_type": "standard-4",
+          "max_instances": 3,
+        },
       ],
       "durable_objects": {
-        "bindings": [{ "name": "MEDIA_JOBS", "class_name": "MediaJob" }],
+        "bindings": [
+          { "name": "MEDIA_JOBS", "class_name": "MediaJob" },
+          { "name": "BENCH_STANDARD_1", "class_name": "BenchStandard1" },
+          { "name": "BENCH_STANDARD_2", "class_name": "BenchStandard2" },
+          { "name": "BENCH_STANDARD_4", "class_name": "BenchStandard4" },
+        ],
       },
+      "migrations": [
+        { "tag": "v1", "new_sqlite_classes": ["MediaJob"] },
+        {
+          "tag": "v2",
+          "new_sqlite_classes": ["BenchStandard1", "BenchStandard2", "BenchStandard4"],
+        },
+      ],
       "vars": {
         "JOB_TIMEOUT_SECONDS": "1800",
       },

@@ -1,13 +1,11 @@
-import { createWriteStream } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
-import type { ReadableStream } from "node:stream/web";
+import { benchConfig, runBench } from "./bench.ts";
 import { probe } from "./ffmpeg.ts";
-import { MAX_ERROR_LENGTH, platformClient, type Claim } from "./platform.ts";
+import { MAX_ERROR_LENGTH, platformClient } from "./platform.ts";
 import { makeThumbnails } from "./thumbnails.ts";
+import { download, upload } from "./transfer.ts";
 import { makeWaveform } from "./waveform.ts";
 
 function required(name: string) {
@@ -18,23 +16,6 @@ function required(name: string) {
 
 const errorText = (err: unknown) =>
   (err instanceof Error ? err.message : String(err)).slice(0, MAX_ERROR_LENGTH) || "Unknown error";
-
-async function download(url: string, file: string) {
-  const response = await fetch(url);
-  if (!response.ok || !response.body) {
-    throw new Error(`Original could not be downloaded: ${response.status}`);
-  }
-  await pipeline(Readable.fromWeb(response.body as ReadableStream), createWriteStream(file));
-}
-
-async function upload(target: Claim["jobs"][number]["upload"], body: Buffer) {
-  const response = await fetch(target.url, {
-    method: "PUT",
-    headers: { "content-type": target.contentType },
-    body: new Uint8Array(body),
-  });
-  if (!response.ok) throw new Error(`Result could not be uploaded: ${response.status}`);
-}
 
 async function main() {
   const jobIds = required("JOB_IDS").split(",").filter(Boolean);
@@ -80,7 +61,9 @@ async function main() {
           job.type === "THUMBNAIL"
             ? await step("thumbnails", () => makeThumbnails(source, info, workDir))
             : await step("waveform", () => makeWaveform(source, info));
-        await step(`upload ${job.type}`, () => upload(job.upload, output));
+        await step(`upload ${job.type}`, () =>
+          upload(job.upload.url, job.upload.contentType, output),
+        );
         await step(`complete ${job.type}`, () =>
           platform.complete(job.id, { status: "succeeded" }),
         );
@@ -96,7 +79,9 @@ async function main() {
   }
 }
 
-main().catch((err) => {
+const bench = benchConfig(process.env);
+
+(bench ? runBench(bench) : main()).catch((err) => {
   console.error(err);
   process.exitCode = 1;
 });
