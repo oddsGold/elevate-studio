@@ -1,0 +1,159 @@
+import { writeFile } from "node:fs/promises";
+import { createServer, type IncomingMessage } from "node:http";
+import type { AddressInfo } from "node:net";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  benchConfig,
+  benchReporter,
+  runBench,
+  type BenchConfig,
+  type BenchResult,
+  type BenchTools,
+} from "./bench.ts";
+import { SIGNATURE_HEADER, signRequest, TIMESTAMP_HEADER } from "./platform.ts";
+
+const SECRET = "s".repeat(32);
+
+const ENV = {
+  BENCH_ID: "b1",
+  BENCH_MACHINE: "standard-2",
+  BENCH_FILE: "phone",
+  BENCH_SOURCE_URL: "https://r2.test/phone",
+  BENCH_METHODS: "full,keyframe",
+  BENCH_ROUNDS: "2",
+  BENCH_STRIP_URLS: '{"keyframe":"https://r2.test/strip-keyframe"}',
+  BENCH_RESULTS_URL: "https://worker.test/bench/results",
+  PROCESSING_HMAC_SECRET: SECRET,
+};
+
+let close: (() => void) | undefined;
+
+afterEach(() => close?.());
+
+describe("benchConfig", () => {
+  it("stays off for real jobs", () => {
+    expect(benchConfig({ JOB_IDS: "j1" })).toBeNull();
+  });
+
+  it("reads the bench plan from the environment", () => {
+    expect(benchConfig(ENV)).toEqual({
+      id: "b1",
+      machine: "standard-2",
+      file: "phone",
+      sourceUrl: "https://r2.test/phone",
+      methods: ["full", "keyframe"],
+      rounds: 2,
+      stripUrls: { keyframe: "https://r2.test/strip-keyframe" },
+      resultsUrl: "https://worker.test/bench/results",
+      secret: SECRET,
+    });
+  });
+
+  it("refuses unknown methods and too many rounds", () => {
+    expect(() => benchConfig({ ...ENV, BENCH_METHODS: "full,fast" })).toThrow("BENCH_METHODS");
+    expect(() => benchConfig({ ...ENV, BENCH_ROUNDS: "9" })).toThrow("BENCH_ROUNDS");
+    expect(() => benchConfig({ ...ENV, BENCH_SOURCE_URL: "" })).toThrow("BENCH_SOURCE_URL");
+  });
+});
+
+function fakeTools(failMethod?: string) {
+  const reports: BenchResult[] = [];
+  const uploads: string[] = [];
+  const tools: BenchTools = {
+    download: vi.fn(async (_url: string, file: string) => writeFile(file, "12345")),
+    probe: vi.fn(async () => ({ durationSeconds: 55, hasVideo: true, hasAudio: true })),
+    makeThumbnails: vi.fn(async (_source, _info, _workDir, method) => {
+      if (method === failMethod) throw new Error("ffmpeg exited with 1");
+      return Buffer.from("jpeg");
+    }),
+    makeWaveform: vi.fn(async () => Buffer.from("peaks")),
+    upload: vi.fn(async (url: string) => {
+      uploads.push(url);
+    }),
+    report: vi.fn(async (result: BenchResult) => {
+      reports.push(result);
+    }),
+  };
+  return { tools, reports, uploads };
+}
+
+describe("runBench", () => {
+  it("runs every method each round, times each step and keeps the first strip", async () => {
+    const { tools, reports, uploads } = fakeTools();
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    await runBench(benchConfig(ENV) as BenchConfig, tools);
+
+    expect(reports.map((r) => [r.method, r.round])).toEqual([
+      ["full", 1],
+      ["keyframe", 1],
+      ["full", 2],
+      ["keyframe", 2],
+    ]);
+    expect(reports[0]).toMatchObject({
+      benchId: "b1",
+      machine: "standard-2",
+      file: "phone",
+      sizeBytes: 5,
+      durationSeconds: 55,
+      hasAudio: true,
+      stripBytes: 4,
+    });
+    expect(Object.keys(reports[0].timings)).toEqual([
+      "download",
+      "probe",
+      "thumbnails",
+      "waveform",
+    ]);
+    expect(tools.download).toHaveBeenCalledTimes(4);
+    expect(uploads).toEqual(["https://r2.test/strip-keyframe"]);
+  });
+
+  it("records a failed step and goes on with the next run", async () => {
+    const { tools, reports } = fakeTools("keyframe");
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+    await runBench(benchConfig({ ...ENV, BENCH_ROUNDS: "1" }) as BenchConfig, tools);
+
+    expect(reports.map((r) => r.error)).toEqual([undefined, "ffmpeg exited with 1"]);
+    expect(reports[1].timings.thumbnails).toBeTypeOf("number");
+    expect(reports[1].timings.waveform).toBeUndefined();
+  });
+});
+
+describe("benchReporter", () => {
+  async function serve(statuses: number[]) {
+    const seen: { headers: IncomingMessage["headers"]; body: string }[] = [];
+    const server = createServer(async (req, res) => {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      seen.push({ headers: req.headers, body });
+      res.statusCode = statuses[seen.length - 1] ?? 200;
+      res.end("{}");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    close = () => server.close();
+    const { port } = server.address() as AddressInfo;
+    return { url: `http://127.0.0.1:${port}/bench/results`, seen };
+  }
+
+  const result = { benchId: "b1", method: "full", round: 1, timings: {} } as unknown as BenchResult;
+
+  it("signs each result and retries when the worker stumbles", async () => {
+    const { url, seen } = await serve([503]);
+    await benchReporter(url, SECRET, 1)(result);
+
+    expect(seen).toHaveLength(2);
+    const { headers, body } = seen[1];
+    expect(JSON.parse(body)).toEqual(result);
+    expect(headers[SIGNATURE_HEADER]).toBe(
+      signRequest(SECRET, headers[TIMESTAMP_HEADER] as string, body),
+    );
+  });
+
+  it("gives up at once when the worker refuses the result", async () => {
+    const { url, seen } = await serve([401]);
+    await expect(benchReporter(url, SECRET, 1)(result)).rejects.toThrow("refused: 401");
+    expect(seen).toHaveLength(1);
+  });
+});
