@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   benchConfig,
@@ -21,7 +22,7 @@ const ENV = {
   BENCH_SOURCE_URL: "https://r2.test/phone",
   BENCH_METHODS: "full,keyframe",
   BENCH_ROUNDS: "2",
-  BENCH_STRIP_URLS: '{"keyframe":"https://r2.test/strip-keyframe"}',
+  BENCH_OUTPUT_URLS: '{"keyframe":"https://r2.test/strip-keyframe"}',
   BENCH_RESULTS_URL: "https://worker.test/bench/results",
   PROCESSING_HMAC_SECRET: SECRET,
 };
@@ -43,7 +44,7 @@ describe("benchConfig", () => {
       sourceUrl: "https://r2.test/phone",
       methods: ["full", "keyframe"],
       rounds: 2,
-      stripUrls: { keyframe: "https://r2.test/strip-keyframe" },
+      outputUrls: { keyframe: "https://r2.test/strip-keyframe" },
       resultsUrl: "https://worker.test/bench/results",
       secret: SECRET,
     });
@@ -61,14 +62,34 @@ function fakeTools(failMethod?: string) {
   const uploads: string[] = [];
   const tools: BenchTools = {
     download: vi.fn(async (_url: string, file: string) => writeFile(file, "12345")),
-    probe: vi.fn(async () => ({ durationSeconds: 55, hasVideo: true, hasAudio: true })),
+    probe: vi.fn(async () => ({
+      durationSeconds: 55,
+      hasVideo: true,
+      hasAudio: true,
+      width: 1920,
+      height: 1080,
+    })),
     makeThumbnails: vi.fn(async (_source, _info, _workDir, method) => {
       if (method === failMethod) throw new Error("ffmpeg exited with 1");
       return Buffer.from("jpeg");
     }),
     makeWaveform: vi.fn(async () => Buffer.from("peaks")),
+    makeProxy: vi.fn(async (_source, _info, workDir: string) => {
+      const file = join(workDir, "proxy.mp4");
+      await writeFile(file, "proxy");
+      return file;
+    }),
+    makeAudioProxy: vi.fn(async (_source, _info, workDir: string) => {
+      const file = join(workDir, "audio.m4a");
+      await writeFile(file, "aac");
+      return file;
+    }),
     upload: vi.fn(async (url: string) => {
       uploads.push(url);
+    }),
+    uploadFile: vi.fn(async (url: string) => {
+      uploads.push(url);
+      return 0;
     }),
     report: vi.fn(async (result: BenchResult) => {
       reports.push(result);
@@ -107,6 +128,43 @@ describe("runBench", () => {
     ]);
     expect(tools.download).toHaveBeenCalledTimes(4);
     expect(uploads).toEqual(["https://r2.test/strip-keyframe"]);
+  });
+
+  it("makes and uploads the proxy and the audio copy every round for the proxy method", async () => {
+    const { tools, reports, uploads } = fakeTools();
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const env = {
+      ...ENV,
+      BENCH_METHODS: "proxy",
+      BENCH_OUTPUT_URLS: '{"proxy":"https://r2.test/p.mp4","audio":"https://r2.test/a.m4a"}',
+    };
+
+    await runBench(benchConfig(env) as BenchConfig, tools);
+
+    expect(reports).toHaveLength(2);
+    expect(reports[0]).toMatchObject({
+      method: "proxy",
+      width: 1920,
+      height: 1080,
+      proxyNeeded: false,
+      proxyBytes: 5,
+      audioBytes: 3,
+    });
+    expect(Object.keys(reports[0].timings)).toEqual([
+      "download",
+      "probe",
+      "proxy",
+      "upload proxy",
+      "audio",
+      "upload audio",
+    ]);
+    expect(tools.makeThumbnails).not.toHaveBeenCalled();
+    expect(uploads).toEqual([
+      "https://r2.test/p.mp4",
+      "https://r2.test/a.m4a",
+      "https://r2.test/p.mp4",
+      "https://r2.test/a.m4a",
+    ]);
   });
 
   it("records a failed step and goes on with the next run", async () => {

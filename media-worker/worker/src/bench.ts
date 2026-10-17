@@ -8,7 +8,7 @@ export const BENCH_MACHINES = {
 } as const;
 export type BenchMachine = keyof typeof BENCH_MACHINES;
 
-export const BENCH_METHODS = ["full", "seek", "keyframe"] as const;
+export const BENCH_METHODS = ["full", "seek", "keyframe", "proxy"] as const;
 export const MAX_BENCH_ROUNDS = 5;
 export const BENCH_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 export const MAX_BENCH_EVENT_BYTES = 8192;
@@ -21,7 +21,7 @@ export type BenchPlan = {
   sourceUrl: string;
   methods: string[];
   rounds: number;
-  stripUrls: Record<string, string>;
+  outputUrls: Record<string, string>;
 };
 
 export type BenchEvent = { benchId: string; machine: BenchMachine; [key: string]: unknown };
@@ -55,7 +55,7 @@ function parseJson(raw: string) {
 export function parseBenchPlan(raw: string): BenchPlan | null {
   const input = parseJson(raw);
   if (!input) return null;
-  const { benchId, machine, file, sourceUrl, methods, rounds, stripUrls = {} } = input;
+  const { benchId, machine, file, sourceUrl, methods, rounds, outputUrls = {} } = input;
   if (!isId(benchId) || !isBenchMachine(machine) || !isId(file) || !isHttps(sourceUrl)) {
     return null;
   }
@@ -74,9 +74,10 @@ export function parseBenchPlan(raw: string): BenchPlan | null {
   ) {
     return null;
   }
-  if (!stripUrls || typeof stripUrls !== "object" || Array.isArray(stripUrls)) return null;
-  const strips = Object.entries(stripUrls);
-  if (!strips.every(([method, url]) => methods.includes(method) && isHttps(url))) return null;
+  if (!outputUrls || typeof outputUrls !== "object" || Array.isArray(outputUrls)) return null;
+  const outputs = Object.entries(outputUrls);
+  const named = methods.includes("proxy") ? [...methods, "audio"] : methods;
+  if (!outputs.every(([name, url]) => named.includes(name) && isHttps(url))) return null;
   return {
     benchId,
     machine,
@@ -84,7 +85,7 @@ export function parseBenchPlan(raw: string): BenchPlan | null {
     sourceUrl,
     methods: methods as string[],
     rounds: rounds as number,
-    stripUrls: Object.fromEntries(strips) as Record<string, string>,
+    outputUrls: Object.fromEntries(outputs) as Record<string, string>,
   };
 }
 
@@ -129,7 +130,7 @@ export class BenchJob extends DurableObject<Env> {
         BENCH_SOURCE_URL: plan.sourceUrl,
         BENCH_METHODS: plan.methods.join(","),
         BENCH_ROUNDS: String(plan.rounds),
-        BENCH_STRIP_URLS: JSON.stringify(plan.stripUrls),
+        BENCH_OUTPUT_URLS: JSON.stringify(plan.outputUrls),
         BENCH_RESULTS_URL: resultsUrl,
         PROCESSING_HMAC_SECRET: this.env.PROCESSING_HMAC_SECRET,
       },

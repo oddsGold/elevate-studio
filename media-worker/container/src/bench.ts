@@ -3,21 +3,26 @@ import { availableParallelism, tmpdir, totalmem } from "node:os";
 import { join } from "node:path";
 import { probe } from "./ffmpeg.ts";
 import { MAX_ERROR_LENGTH, SIGNATURE_HEADER, signRequest, TIMESTAMP_HEADER } from "./platform.ts";
+import { makeAudioProxy, makeProxy, proxyNeeded } from "./proxy.ts";
 import { isThumbnailMethod, makeThumbnails, type ThumbnailMethod } from "./thumbnails.ts";
-import { download, upload } from "./transfer.ts";
+import { download, upload, uploadFile } from "./transfer.ts";
 import { makeWaveform } from "./waveform.ts";
 
 export const MAX_BENCH_ROUNDS = 5;
 const REPORT_ATTEMPTS = 3;
+
+export type BenchMethod = ThumbnailMethod | "proxy";
+const isBenchMethod = (value: string): value is BenchMethod =>
+  value === "proxy" || isThumbnailMethod(value);
 
 export type BenchConfig = {
   id: string;
   machine: string;
   file: string;
   sourceUrl: string;
-  methods: ThumbnailMethod[];
+  methods: BenchMethod[];
   rounds: number;
-  stripUrls: Partial<Record<ThumbnailMethod, string>>;
+  outputUrls: Partial<Record<ThumbnailMethod | "proxy" | "audio", string>>;
   resultsUrl: string;
   secret: string;
 };
@@ -26,14 +31,19 @@ export type BenchResult = {
   benchId: string;
   machine: string;
   file: string;
-  method: ThumbnailMethod;
+  method: BenchMethod;
   round: number;
   cpus: number;
   memoryBytes: number;
   sizeBytes?: number;
   durationSeconds?: number;
   hasAudio?: boolean;
+  width?: number;
+  height?: number;
+  proxyNeeded?: boolean;
   stripBytes?: number;
+  proxyBytes?: number;
+  audioBytes?: number;
   timings: Record<string, number>;
   error?: string;
 };
@@ -43,7 +53,10 @@ export type BenchTools = {
   probe: typeof probe;
   makeThumbnails: typeof makeThumbnails;
   makeWaveform: typeof makeWaveform;
+  makeProxy: typeof makeProxy;
+  makeAudioProxy: typeof makeAudioProxy;
   upload: typeof upload;
+  uploadFile: typeof uploadFile;
   report: (result: BenchResult) => Promise<void>;
 };
 
@@ -55,7 +68,7 @@ export function benchConfig(env: Record<string, string | undefined>): BenchConfi
     return value;
   };
   const methods = need("BENCH_METHODS").split(",");
-  if (methods.length === 0 || !methods.every(isThumbnailMethod)) {
+  if (methods.length === 0 || !methods.every(isBenchMethod)) {
     throw new Error("BENCH_METHODS is invalid");
   }
   const rounds = Number(need("BENCH_ROUNDS"));
@@ -69,7 +82,7 @@ export function benchConfig(env: Record<string, string | undefined>): BenchConfi
     sourceUrl: need("BENCH_SOURCE_URL"),
     methods,
     rounds,
-    stripUrls: env.BENCH_STRIP_URLS ? JSON.parse(env.BENCH_STRIP_URLS) : {},
+    outputUrls: env.BENCH_OUTPUT_URLS ? JSON.parse(env.BENCH_OUTPUT_URLS) : {},
     resultsUrl: need("BENCH_RESULTS_URL"),
     secret: need("PROCESSING_HMAC_SECRET"),
   };
@@ -111,7 +124,7 @@ const errorText = (err: unknown) =>
 async function benchRun(
   config: BenchConfig,
   tools: BenchTools,
-  method: ThumbnailMethod,
+  method: BenchMethod,
   round: number,
 ): Promise<BenchResult> {
   const result: BenchResult = {
@@ -141,13 +154,33 @@ async function benchRun(
     const info = await step("probe", () => tools.probe(source));
     result.durationSeconds = info.durationSeconds;
     result.hasAudio = info.hasAudio;
-    const strip = await step("thumbnails", () =>
-      tools.makeThumbnails(source, info, workDir, method),
-    );
-    result.stripBytes = strip.length;
-    await step("waveform", () => tools.makeWaveform(source, info));
-    const stripUrl = config.stripUrls[method];
-    if (round === 1 && stripUrl) await tools.upload(stripUrl, "image/jpeg", strip);
+    result.width = info.width;
+    result.height = info.height;
+    if (method === "proxy") {
+      result.proxyNeeded = proxyNeeded(info, result.sizeBytes);
+      const proxy = await step("proxy", () => tools.makeProxy(source, info, workDir));
+      result.proxyBytes = (await stat(proxy)).size;
+      const proxyUrl = config.outputUrls.proxy;
+      if (proxyUrl) {
+        await step("upload proxy", () => tools.uploadFile(proxyUrl, "video/mp4", proxy));
+      }
+      if (info.hasAudio) {
+        const audio = await step("audio", () => tools.makeAudioProxy(source, info, workDir));
+        result.audioBytes = (await stat(audio)).size;
+        const audioUrl = config.outputUrls.audio;
+        if (audioUrl) {
+          await step("upload audio", () => tools.uploadFile(audioUrl, "audio/mp4", audio));
+        }
+      }
+    } else {
+      const strip = await step("thumbnails", () =>
+        tools.makeThumbnails(source, info, workDir, method),
+      );
+      result.stripBytes = strip.length;
+      await step("waveform", () => tools.makeWaveform(source, info));
+      const stripUrl = config.outputUrls[method];
+      if (round === 1 && stripUrl) await tools.upload(stripUrl, "image/jpeg", strip);
+    }
   } catch (err) {
     result.error = errorText(err);
   } finally {
@@ -163,7 +196,10 @@ export async function runBench(
     probe,
     makeThumbnails,
     makeWaveform,
+    makeProxy,
+    makeAudioProxy,
     upload,
+    uploadFile,
     report: benchReporter(config.resultsUrl, config.secret),
   },
 ) {

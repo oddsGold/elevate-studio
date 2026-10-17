@@ -20,7 +20,7 @@ const PLAN: BenchPlan = {
   sourceUrl: "https://r2.test/bench/phone.mov?sig=1",
   methods: ["full", "keyframe"],
   rounds: 3,
-  stripUrls: { keyframe: "https://r2.test/bench/strip.jpg?sig=2" },
+  outputUrls: { keyframe: "https://r2.test/bench/strip.jpg?sig=2" },
 };
 
 beforeEach(() => {
@@ -33,9 +33,18 @@ afterEach(() => vi.useRealTimers());
 describe("parseBenchPlan", () => {
   it("accepts a complete plan", () => {
     expect(parseBenchPlan(JSON.stringify(PLAN))).toEqual(PLAN);
-    const { stripUrls, ...withoutStrips } = PLAN;
-    void stripUrls;
-    expect(parseBenchPlan(JSON.stringify(withoutStrips))?.stripUrls).toEqual({});
+    const { outputUrls, ...withoutOutputs } = PLAN;
+    void outputUrls;
+    expect(parseBenchPlan(JSON.stringify(withoutOutputs))?.outputUrls).toEqual({});
+  });
+
+  it("accepts the proxy method with proxy and audio outputs", () => {
+    const plan = {
+      ...PLAN,
+      methods: ["proxy"],
+      outputUrls: { proxy: "https://r2.test/p.mp4", audio: "https://r2.test/a.m4a" },
+    };
+    expect(parseBenchPlan(JSON.stringify(plan))).toEqual(plan);
   });
 
   it.each([
@@ -46,7 +55,8 @@ describe("parseBenchPlan", () => {
     ["no methods", { methods: [] }],
     ["too many rounds", { rounds: 6 }],
     ["a fractional round count", { rounds: 1.5 }],
-    ["a strip for a method that does not run", { stripUrls: { seek: "https://r2.test/s" } }],
+    ["a strip for a method that does not run", { outputUrls: { seek: "https://r2.test/s" } }],
+    ["an audio output without the proxy method", { outputUrls: { audio: "https://r2.test/a" } }],
     ["a file name with a slash", { file: "a/b" }],
   ])("refuses %s", (_name, change) => {
     expect(parseBenchPlan(JSON.stringify({ ...PLAN, ...change }))).toBeNull();
@@ -102,7 +112,7 @@ describe("BenchJob", () => {
         BENCH_SOURCE_URL: PLAN.sourceUrl,
         BENCH_METHODS: "full,keyframe",
         BENCH_ROUNDS: "3",
-        BENCH_STRIP_URLS: JSON.stringify(PLAN.stripUrls),
+        BENCH_OUTPUT_URLS: JSON.stringify(PLAN.outputUrls),
         BENCH_RESULTS_URL: "https://worker.test/bench/result",
         PROCESSING_HMAC_SECRET: SECRET,
       },

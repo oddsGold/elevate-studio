@@ -1,4 +1,5 @@
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream } from "node:stream/web";
@@ -18,4 +19,16 @@ export async function upload(url: string, contentType: string, body: Buffer) {
     body: new Uint8Array(body),
   });
   if (!response.ok) throw new Error(`Result could not be uploaded: ${response.status}`);
+}
+
+export async function uploadFile(url: string, contentType: string, file: string) {
+  const { size } = await stat(file);
+  const response = await fetch(url, {
+    method: "PUT",
+    headers: { "content-type": contentType, "content-length": String(size) },
+    body: Readable.toWeb(createReadStream(file)) as unknown as RequestInit["body"],
+    duplex: "half",
+  } as RequestInit);
+  if (!response.ok) throw new Error(`Result could not be uploaded: ${response.status}`);
+  return size;
 }

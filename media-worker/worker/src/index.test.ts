@@ -90,7 +90,7 @@ describe("worker bench", () => {
     expect(response.status).toBe(202);
     expect(getByName).toHaveBeenCalledWith("m5-1.phone");
     expect(start).toHaveBeenCalledWith(
-      { ...PLAN, stripUrls: {} },
+      { ...PLAN, outputUrls: {} },
       "https://worker.test/bench/result",
     );
   });

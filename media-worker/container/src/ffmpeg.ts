@@ -17,26 +17,34 @@ export function run(command: string, args: string[], onData?: (chunk: Buffer) =>
   });
 }
 
-export type MediaInfo = { durationSeconds: number; hasVideo: boolean; hasAudio: boolean };
+export type MediaInfo = {
+  durationSeconds: number;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  width?: number;
+  height?: number;
+};
 
 export async function probe(file: string): Promise<MediaInfo> {
   const output = await run("ffprobe", [
     "-v",
     "error",
     "-show_entries",
-    "format=duration:stream=codec_type",
+    "format=duration:stream=codec_type,width,height",
     "-of",
     "json",
     file,
   ]);
   const info = JSON.parse(output.toString("utf8")) as {
     format?: { duration?: string };
-    streams?: { codec_type?: string }[];
+    streams?: { codec_type?: string; width?: number; height?: number }[];
   };
-  const types = (info.streams ?? []).map((stream) => stream.codec_type);
+  const streams = info.streams ?? [];
+  const video = streams.find((stream) => stream.codec_type === "video");
   return {
     durationSeconds: Number(info.format?.duration ?? 0),
-    hasVideo: types.includes("video"),
-    hasAudio: types.includes("audio"),
+    hasVideo: !!video,
+    hasAudio: streams.some((stream) => stream.codec_type === "audio"),
+    ...(video?.width && video?.height ? { width: video.width, height: video.height } : {}),
   };
 }
