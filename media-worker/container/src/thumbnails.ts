@@ -8,6 +8,7 @@ export const MAX_STRIP_WIDTH = 16384;
 
 export const THUMBNAIL_METHODS = ["full", "seek", "keyframe"] as const;
 export type ThumbnailMethod = (typeof THUMBNAIL_METHODS)[number];
+export const DEFAULT_THUMBNAIL_METHOD: ThumbnailMethod = "seek";
 
 export const isThumbnailMethod = (value: unknown): value is ThumbnailMethod =>
   THUMBNAIL_METHODS.includes(value as ThumbnailMethod);
@@ -65,7 +66,7 @@ export async function makeThumbnails(
   source: string,
   info: MediaInfo,
   workDir: string,
-  method: ThumbnailMethod = "full",
+  method: ThumbnailMethod = DEFAULT_THUMBNAIL_METHOD,
 ) {
   if (!info.hasVideo) throw new Error("File has no video track");
   if (!(info.durationSeconds > 0)) throw new Error("File duration is unknown");
