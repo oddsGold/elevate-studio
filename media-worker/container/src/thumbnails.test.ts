@@ -1,5 +1,22 @@
-import { describe, expect, it } from "vitest";
-import { seekFilter, thumbnailArgs, thumbnailFilter, thumbnailTimes } from "./thumbnails.ts";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { run } from "./ffmpeg.ts";
+import {
+  makeThumbnails,
+  seekFilter,
+  thumbnailArgs,
+  thumbnailFilter,
+  thumbnailTimes,
+} from "./thumbnails.ts";
+
+vi.mock("./ffmpeg.ts", () => ({
+  run: vi.fn(async (_command: string, args: string[]) => {
+    await writeFile(args.at(-1) as string, "jpg");
+    return Buffer.alloc(0);
+  }),
+}));
 
 const SCALE = "scale=-2:'min(360,floor(682*ih/iw/2)*2)'";
 
@@ -78,5 +95,18 @@ describe("seekFilter", () => {
     expect(parts[0]).toBe(`[0:v:0]${SCALE}[v0]`);
     expect(parts[23]).toBe(`[23:v:0]${SCALE}[v23]`);
     expect(parts[24]).toMatch(/^\[v0\]\[v1\].*\[v23\]hstack=inputs=24\[out\]$/);
+  });
+});
+
+describe("makeThumbnails", () => {
+  it("uses the seek method for real jobs", async () => {
+    const workDir = await mkdtemp(join(tmpdir(), "thumbs-"));
+    const info = { durationSeconds: 48, hasVideo: true, hasAudio: true };
+    const strip = await makeThumbnails("src", info, workDir);
+    expect(strip.toString()).toBe("jpg");
+    expect(run).toHaveBeenCalledWith(
+      "ffmpeg",
+      thumbnailArgs("seek", "src", 48, join(workDir, "thumb.jpg")),
+    );
   });
 });
