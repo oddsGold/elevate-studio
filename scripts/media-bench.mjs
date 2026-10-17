@@ -10,7 +10,9 @@ const USAGE = `Media worker bench (staging)
   node --env-file=<secrets> scripts/media-bench.mjs upload <name> <file>
   node --env-file=<secrets> scripts/media-bench.mjs start --bench <id> --file <name=key>... [--machine m]... [--method m]... [--rounds n]
   node --env-file=<secrets> scripts/media-bench.mjs results --bench <id> [--out file.json]
-  node --env-file=<secrets> scripts/media-bench.mjs strips --bench <id> --out <dir>
+  node --env-file=<secrets> scripts/media-bench.mjs outputs --bench <id> --out <dir>
+
+Methods: full, seek, keyframe (thumbnails + waveform), proxy (proxy + audio copy).
 
 Env: PROCESSING_HMAC_SECRET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
      R2_ENDPOINT, R2_BUCKET, MEDIA_WORKER_URL (defaults below).`;
@@ -21,7 +23,17 @@ const DEFAULTS = {
   MEDIA_WORKER_URL: "https://elevate-media-worker-staging.matthew-92e.workers.dev",
 };
 const MACHINES = ["standard-1", "standard-2", "standard-4"];
-const METHODS = ["full", "seek", "keyframe"];
+const THUMBNAIL_METHODS = ["full", "seek", "keyframe"];
+const METHODS = [...THUMBNAIL_METHODS, "proxy"];
+const OUTPUTS = {
+  full: [{ name: "full", ext: "jpg", type: "image/jpeg" }],
+  seek: [{ name: "seek", ext: "jpg", type: "image/jpeg" }],
+  keyframe: [{ name: "keyframe", ext: "jpg", type: "image/jpeg" }],
+  proxy: [
+    { name: "proxy", ext: "mp4", type: "video/mp4" },
+    { name: "audio", ext: "m4a", type: "audio/mp4" },
+  ],
+};
 const LINK_TTL_SECONDS = 6 * 60 * 60;
 
 const setting = (name) => {
@@ -43,8 +55,8 @@ const storage = () =>
     responseChecksumValidation: "WHEN_REQUIRED",
   });
 
-const stripKey = (bench, machine, file, method) =>
-  `bench/${bench}/${machine}/${file}-${method}.jpg`;
+const outputKey = (bench, machine, file, output) =>
+  `bench/${bench}/${machine}/${file}-${output.name}.${output.ext}`;
 
 async function worker(path, payload) {
   const body = JSON.stringify(payload);
@@ -77,7 +89,9 @@ async function upload(name, file) {
 async function start({ bench, file: files, machine, method, rounds }) {
   if (!bench || !files?.length) throw new Error(USAGE);
   const machines = machine?.length ? machine : MACHINES;
-  const methods = method?.length ? method : METHODS;
+  const methods = method?.length ? method : THUMBNAIL_METHODS;
+  const unknown = methods.filter((m) => !METHODS.includes(m));
+  if (unknown.length) throw new Error(`Unknown method: ${unknown.join(", ")}`);
   const s3 = storage();
   const Bucket = setting("R2_BUCKET");
   for (const entry of files) {
@@ -87,14 +101,14 @@ async function start({ bench, file: files, machine, method, rounds }) {
       expiresIn: LINK_TTL_SECONDS,
     });
     for (const m of machines) {
-      const stripUrls = {};
-      for (const how of methods) {
-        stripUrls[how] = await getSignedUrl(
+      const outputUrls = {};
+      for (const output of methods.flatMap((how) => OUTPUTS[how])) {
+        outputUrls[output.name] = await getSignedUrl(
           s3,
           new PutObjectCommand({
             Bucket,
-            Key: stripKey(bench, m, name, how),
-            ContentType: "image/jpeg",
+            Key: outputKey(bench, m, name, output),
+            ContentType: output.type,
           }),
           { expiresIn: LINK_TTL_SECONDS, signableHeaders: new Set(["content-type"]) },
         );
@@ -106,7 +120,7 @@ async function start({ bench, file: files, machine, method, rounds }) {
         sourceUrl,
         methods,
         rounds: Number(rounds ?? 3),
-        stripUrls,
+        outputUrls,
       });
       console.log(`${m} ${name}: ${result.started ? "started" : "already running"}`);
     }
@@ -125,6 +139,20 @@ async function results({ bench, out }) {
   for (const e of runs) {
     const t = e.timings ?? {};
     const sec = (ms) => (ms === undefined ? "-" : (ms / 1000).toFixed(1));
+    const mb = (bytes) => (bytes === undefined ? "-" : `${(bytes / 1048576).toFixed(1)}MB`);
+    const work =
+      e.method === "proxy"
+        ? [
+            sec(t.proxy),
+            sec(t["upload proxy"]),
+            sec(t.audio),
+            sec(t["upload audio"]),
+            `${e.width ?? "?"}x${e.height ?? "?"}`,
+            e.proxyNeeded ? "needed" : "not needed",
+            mb(e.proxyBytes),
+            mb(e.audioBytes),
+          ]
+        : [sec(t.thumbnails), sec(t.waveform)];
     console.log(
       [
         e.machine,
@@ -133,8 +161,7 @@ async function results({ bench, out }) {
         `#${e.round}`,
         sec(t.download),
         sec(t.probe),
-        sec(t.thumbnails),
-        sec(t.waveform),
+        ...work,
         e.error ?? "",
       ].join("\t"),
     );
@@ -142,7 +169,7 @@ async function results({ bench, out }) {
   console.log(`${runs.length} runs`);
 }
 
-async function strips({ bench, out }) {
+async function outputs({ bench, out }) {
   if (!bench || !out) throw new Error(USAGE);
   const s3 = storage();
   const Bucket = setting("R2_BUCKET");
@@ -150,14 +177,17 @@ async function strips({ bench, out }) {
   const seen = new Set();
   for (const e of events) {
     if (e.status || e.round !== 1 || e.error) continue;
-    const key = stripKey(bench, e.machine, e.file, e.method);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const object = await s3.send(new GetObjectCommand({ Bucket, Key: key }));
-    const target = join(out, key.replaceAll("/", "_"));
-    await mkdir(out, { recursive: true });
-    await writeFile(target, await object.Body.transformToByteArray());
-    console.log(target);
+    for (const output of OUTPUTS[e.method] ?? []) {
+      if (output.name === "audio" && !e.hasAudio) continue;
+      const key = outputKey(bench, e.machine, e.file, output);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const object = await s3.send(new GetObjectCommand({ Bucket, Key: key }));
+      const target = join(out, key.replaceAll("/", "_"));
+      await mkdir(out, { recursive: true });
+      await writeFile(target, await object.Body.transformToByteArray());
+      console.log(target);
+    }
   }
 }
 
@@ -178,7 +208,7 @@ const commands = {
   upload: () => upload(rest[0], rest[1]),
   start: () => start(values),
   results: () => results(values),
-  strips: () => strips(values),
+  outputs: () => outputs(values),
 };
 
 if (!commands[command] || (command === "upload" && rest.length !== 2)) {
