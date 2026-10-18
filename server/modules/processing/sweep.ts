@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "@/server/db";
+import { MAX_JOB_ATTEMPTS } from "./complete";
 import { type DispatchedJob, dispatchJobs, mediaWorkerConfigured } from "./dispatch";
 
 export const REDISPATCH_AFTER_MS = 2 * 60_000;
@@ -17,12 +18,25 @@ export async function sweepProcessingJobs(now = new Date()) {
   });
 
   const neverPickedUp = await prisma.processingJob.updateMany({
-    where: { status: "QUEUED", createdAt: { lt: before(QUEUED_LIMIT_MS) } },
+    where: {
+      status: "QUEUED",
+      createdAt: { lt: before(QUEUED_LIMIT_MS) },
+      OR: [{ startedAt: null }, { startedAt: { lt: before(QUEUED_LIMIT_MS) } }],
+    },
     data: {
       status: "FAILED",
       error: "Media worker did not pick up the job",
       finishedAt: now,
     },
+  });
+
+  const retried = await prisma.processingJob.updateMany({
+    where: {
+      status: "RUNNING",
+      startedAt: { lt: before(RUNNING_LIMIT_MS) },
+      attempts: { lt: MAX_JOB_ATTEMPTS },
+    },
+    data: { status: "QUEUED", error: "Media worker stopped responding" },
   });
 
   const stoppedResponding = await prisma.processingJob.updateMany({
@@ -50,6 +64,7 @@ export async function sweepProcessingJobs(now = new Date()) {
     enabled: true,
     cancelled: cancelled.count,
     failed: neverPickedUp.count + stoppedResponding.count,
+    retried: retried.count,
     resent: sent.length,
     unsent: waiting.length - sent.length,
   } as const;

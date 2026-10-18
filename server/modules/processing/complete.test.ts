@@ -8,6 +8,7 @@ import { assetFileKeys } from "@/server/modules/assets/derived";
 import { createProject } from "@/server/modules/projects";
 import { deleteObjects, headObject, presignPut } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
+import { MAX_JOB_ATTEMPTS } from "./complete";
 import { completeProcessingJob, processingOutputKey } from "./index";
 import { signProcessingRequest, verifyProcessingRequest } from "./signature";
 
@@ -168,8 +169,53 @@ describe("completeProcessingJob", () => {
     expect(await sizes(user.id, project.id)).toEqual({ project: 300n, user: 300n });
   });
 
-  it("marks a failed job with its error", async () => {
+  it("puts a failed job back in the queue while it has attempts left", async () => {
+    const { job } = await createJob("THUMBNAIL");
+    const dispatchedAt = new Date(Date.now() - 600_000);
+    await prisma.processingJob.update({
+      where: { id: job.id },
+      data: { status: "RUNNING", attempts: 1, startedAt: new Date(), dispatchedAt },
+    });
+
+    expect(
+      await completeProcessingJob(job.id, { status: "failed", error: "ffmpeg exited with 255" }),
+    ).toEqual({ id: job.id, status: "QUEUED" });
+
+    const queued = await jobOf(job.id);
+    expect(queued).toMatchObject({
+      status: "QUEUED",
+      error: "ffmpeg exited with 255",
+      attempts: 1,
+      finishedAt: null,
+    });
+    expect(queued.dispatchedAt.getTime()).toBeGreaterThan(dispatchedAt.getTime());
+
+    await prisma.processingJob.update({
+      where: { id: job.id },
+      data: { status: "RUNNING", attempts: MAX_JOB_ATTEMPTS },
+    });
+    expect(await completeProcessingJob(job.id, { status: "failed", error: "again" })).toEqual({
+      id: job.id,
+      status: "FAILED",
+    });
+    expect(await jobOf(job.id)).toMatchObject({ error: "again", finishedAt: expect.any(Date) });
+  });
+
+  it("does not retry the job of a deleted file", async () => {
+    const { asset, job } = await createJob("THUMBNAIL");
+    await prisma.asset.update({ where: { id: asset.id }, data: { deletedAt: new Date() } });
+
+    expect(await completeProcessingJob(job.id, { status: "failed", error: "x" })).toMatchObject({
+      status: "FAILED",
+    });
+  });
+
+  it("marks a failed job with its error once it has used all attempts", async () => {
     const { asset, job } = await createJob("WAVEFORM");
+    await prisma.processingJob.update({
+      where: { id: job.id },
+      data: { status: "RUNNING", attempts: MAX_JOB_ATTEMPTS },
+    });
 
     expect(await completeProcessingJob(job.id, { status: "failed", error: "no audio" })).toEqual({
       id: job.id,
@@ -231,6 +277,10 @@ describe("completeProcessingJob", () => {
     });
     expect(await jobOf(job.id)).toMatchObject({ status: "QUEUED", finishedAt: null });
 
+    await prisma.processingJob.update({
+      where: { id: job.id },
+      data: { attempts: MAX_JOB_ATTEMPTS },
+    });
     expect(await completeProcessingJob(job.id, { status: "failed", error: "x" })).toMatchObject({
       status: "FAILED",
     });

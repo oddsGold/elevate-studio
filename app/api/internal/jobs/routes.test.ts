@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
 import { createProject } from "@/server/modules/projects";
+import { MAX_JOB_ATTEMPTS } from "@/server/modules/processing/complete";
 import { signProcessingRequest } from "@/server/modules/processing/signature";
 import { createUser, resetDatabase } from "@/test/db";
 import { POST as complete } from "./[id]/complete/route";
@@ -74,6 +75,10 @@ afterAll(async () => {
 describe("POST /api/internal/jobs/:id/complete", () => {
   it("finishes a job when the call is signed", async () => {
     const job = await createJob();
+    await prisma.processingJob.update({
+      where: { id: job.id },
+      data: { status: "RUNNING", attempts: MAX_JOB_ATTEMPTS },
+    });
 
     const response = await call(job.id, failed);
 
