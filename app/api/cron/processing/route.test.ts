@@ -19,7 +19,14 @@ function call(authorization?: string) {
 beforeEach(() => {
   env.CRON_SECRET = CRON_SECRET;
   swept.mockReset();
-  swept.mockResolvedValue({ enabled: true, cancelled: 0, failed: 1, resent: 2, unsent: 0 });
+  swept.mockResolvedValue({
+    enabled: true,
+    cancelled: 0,
+    failed: 1,
+    retried: 0,
+    resent: 2,
+    unsent: 0,
+  });
 });
 
 afterEach(() => {
@@ -35,6 +42,7 @@ describe("GET /api/cron/processing", () => {
       enabled: true,
       cancelled: 0,
       failed: 1,
+      retried: 0,
       resent: 2,
       unsent: 0,
     });

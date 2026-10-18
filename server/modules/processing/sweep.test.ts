@@ -4,6 +4,7 @@ import { env } from "@/server/env";
 import type { ProcessingJobStatus } from "@/server/generated/prisma/client";
 import { createProject } from "@/server/modules/projects";
 import { createUser, resetDatabase } from "@/test/db";
+import { MAX_JOB_ATTEMPTS } from "./complete";
 import {
   QUEUED_LIMIT_MS,
   REDISPATCH_AFTER_MS,
@@ -41,7 +42,13 @@ async function createAsset(deletedAt: Date | null = null) {
 
 async function createJob(
   asset: { id: string; projectId: string; ownerId: string },
-  data: { status?: ProcessingJobStatus; createdAt?: Date; dispatchedAt?: Date; startedAt?: Date },
+  data: {
+    status?: ProcessingJobStatus;
+    createdAt?: Date;
+    dispatchedAt?: Date;
+    startedAt?: Date;
+    attempts?: number;
+  },
 ) {
   return prisma.processingJob.create({
     data: {
@@ -91,6 +98,7 @@ describe("sweepProcessingJobs", () => {
       enabled: true,
       cancelled: 0,
       failed: 0,
+      retried: 0,
       resent: 1,
       unsent: 0,
     });
@@ -154,11 +162,47 @@ describe("sweepProcessingJobs", () => {
     });
   });
 
+  it("does not fail a retried job for its age while it is waiting again", async () => {
+    const asset = await createAsset();
+    const job = await createJob(asset, {
+      createdAt: ago(QUEUED_LIMIT_MS + MINUTE),
+      startedAt: ago(10 * MINUTE),
+      dispatchedAt: ago(REDISPATCH_AFTER_MS + MINUTE),
+      attempts: 1,
+    });
+
+    expect(await sweepProcessingJobs(NOW)).toMatchObject({ failed: 0, resent: 1 });
+    expect((await reload(job.id)).status).toBe("QUEUED");
+
+    const later = new Date(NOW.getTime() + QUEUED_LIMIT_MS);
+    expect(await sweepProcessingJobs(later)).toMatchObject({ failed: 1 });
+  });
+
+  it("sends a stuck job again while it has attempts left", async () => {
+    const asset = await createAsset();
+    const stuck = await createJob(asset, {
+      status: "RUNNING",
+      startedAt: ago(RUNNING_LIMIT_MS + MINUTE),
+      dispatchedAt: ago(RUNNING_LIMIT_MS + 2 * MINUTE),
+      attempts: 1,
+    });
+
+    expect(await sweepProcessingJobs(NOW)).toMatchObject({ retried: 1, failed: 0, resent: 1 });
+    expect(await reload(stuck.id)).toMatchObject({
+      status: "QUEUED",
+      error: "Media worker stopped responding",
+      dispatchedAt: NOW,
+      finishedAt: null,
+    });
+    expect(sent).toEqual([{ assetId: asset.id, jobIds: [stuck.id] }]);
+  });
+
   it("fails a job that has been running longer than the worker allows", async () => {
     const asset = await createAsset();
     const stuck = await createJob(asset, {
       status: "RUNNING",
       startedAt: ago(RUNNING_LIMIT_MS + MINUTE),
+      attempts: MAX_JOB_ATTEMPTS,
     });
     const busy = await createJob(asset, {
       status: "RUNNING",
@@ -191,7 +235,12 @@ describe("sweepProcessingJobs", () => {
       startedAt: ago(RUNNING_LIMIT_MS + MINUTE),
     });
 
-    expect(await sweepProcessingJobs(NOW)).toMatchObject({ cancelled: 0, failed: 0, resent: 0 });
+    expect(await sweepProcessingJobs(NOW)).toMatchObject({
+      cancelled: 0,
+      failed: 0,
+      retried: 0,
+      resent: 0,
+    });
     expect((await reload(job.id)).status).toBe("SUCCEEDED");
   });
 

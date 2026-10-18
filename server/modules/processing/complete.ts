@@ -15,6 +15,8 @@ export const PROCESSING_OUTPUTS: Partial<
 
 const ACTIVE = ["QUEUED", "RUNNING"] as const;
 
+export const MAX_JOB_ATTEMPTS = 3;
+
 export function processingOutputKey(
   asset: Pick<Asset, "id" | "projectId" | "ownerId">,
   type: ProcessingJobType,
@@ -37,6 +39,19 @@ async function finishJob(
   });
 }
 
+async function retryJob(id: string, error: string) {
+  const { count } = await prisma.processingJob.updateMany({
+    where: {
+      id,
+      status: { in: [...ACTIVE] },
+      attempts: { lt: MAX_JOB_ATTEMPTS },
+      asset: { deletedAt: null },
+    },
+    data: { status: "QUEUED", error, dispatchedAt: new Date() },
+  });
+  return count > 0 ? { id, status: "QUEUED" as const } : null;
+}
+
 export async function completeProcessingJob(jobId: string, input: unknown) {
   const result = jobCompleteSchema.parse(input);
   const job = await prisma.processingJob.findUnique({
@@ -48,7 +63,10 @@ export async function completeProcessingJob(jobId: string, input: unknown) {
     return { id: job.id, status: job.status };
 
   if (result.status === "failed") {
-    return finishJob(job.id, { status: "FAILED", error: result.error });
+    return (
+      (await retryJob(job.id, result.error)) ??
+      finishJob(job.id, { status: "FAILED", error: result.error })
+    );
   }
 
   const output = PROCESSING_OUTPUTS[job.type];
