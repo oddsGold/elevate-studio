@@ -12,7 +12,10 @@ const USAGE = `Media worker bench (staging)
   node --env-file=<secrets> scripts/media-bench.mjs results --bench <id> [--out file.json]
   node --env-file=<secrets> scripts/media-bench.mjs outputs --bench <id> --out <dir>
 
-Methods: full, seek, keyframe (thumbnails + waveform), proxy (proxy + audio copy).
+Methods: full, seek, keyframe (thumbnails + waveform), proxy (proxy + audio copy),
+         proxy3 (high, medium, low + audio copy from one ffmpeg run),
+         proxy3-separate (one run per level, then the audio copy).
+         Levels the source already fits under are skipped.
 
 Env: PROCESSING_HMAC_SECRET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY,
      R2_ENDPOINT, R2_BUCKET, MEDIA_WORKER_URL (defaults below).`;
@@ -24,15 +27,31 @@ const DEFAULTS = {
 };
 const MACHINES = ["standard-1", "standard-2", "standard-4"];
 const THUMBNAIL_METHODS = ["full", "seek", "keyframe"];
-const METHODS = [...THUMBNAIL_METHODS, "proxy"];
+const PROXY_METHODS = ["proxy3", "proxy3-separate"];
+const PROXY_LEVELS = ["high", "medium", "low"];
+const METHODS = [...THUMBNAIL_METHODS, "proxy", ...PROXY_METHODS];
 const OUTPUTS = {
   full: [{ name: "full", ext: "jpg", type: "image/jpeg" }],
   seek: [{ name: "seek", ext: "jpg", type: "image/jpeg" }],
   keyframe: [{ name: "keyframe", ext: "jpg", type: "image/jpeg" }],
   proxy: [
     { name: "proxy", ext: "mp4", type: "video/mp4" },
-    { name: "audio", ext: "m4a", type: "audio/mp4" },
+    { name: "audio", ext: "m4a", type: "audio/mp4", audio: true },
   ],
+  ...Object.fromEntries(
+    PROXY_METHODS.map((method) => [
+      method,
+      [
+        ...PROXY_LEVELS.map((level) => ({
+          name: `${method}-${level}`,
+          ext: "mp4",
+          type: "video/mp4",
+          level,
+        })),
+        { name: `${method}-audio`, ext: "m4a", type: "audio/mp4", audio: true },
+      ],
+    ]),
+  ),
 };
 const LINK_TTL_SECONDS = 6 * 60 * 60;
 
@@ -140,8 +159,23 @@ async function results({ bench, out }) {
     const t = e.timings ?? {};
     const sec = (ms) => (ms === undefined ? "-" : (ms / 1000).toFixed(1));
     const mb = (bytes) => (bytes === undefined ? "-" : `${(bytes / 1048576).toFixed(1)}MB`);
-    const work =
-      e.method === "proxy"
+    const levels = (e.proxies ? PROXY_LEVELS : []).map((level) => {
+      const p = e.proxies[level];
+      const time = e.method === "proxy3" ? "" : `${sec(t[`proxy ${level}`])}s `;
+      const cpu = e.method === "proxy3" ? "" : `cpu ${sec(e.cpu?.[`proxy ${level}`])}s `;
+      return p ? `${level} ${time}${cpu}${p.width}x${p.height} ${mb(p.bytes)}` : `${level} -`;
+    });
+    if (e.proxies) {
+      const time = e.method === "proxy3" ? "" : `${sec(t.audio)}s `;
+      levels.push(e.audioBytes === undefined ? "audio -" : `audio ${time}${mb(e.audioBytes)}`);
+    }
+    const work = PROXY_METHODS.includes(e.method)
+      ? [
+          e.method === "proxy3" ? `${sec(t.proxies)}s cpu ${sec(e.cpu?.proxies)}s` : "",
+          `${e.width ?? "?"}x${e.height ?? "?"}`,
+          ...levels,
+        ]
+      : e.method === "proxy"
         ? [
             sec(t.proxy),
             sec(t["upload proxy"]),
@@ -178,7 +212,8 @@ async function outputs({ bench, out }) {
   for (const e of events) {
     if (e.status || e.round !== 1 || e.error) continue;
     for (const output of OUTPUTS[e.method] ?? []) {
-      if (output.name === "audio" && !e.hasAudio) continue;
+      if (output.audio && !e.hasAudio) continue;
+      if (output.level && !e.proxies?.[output.level]) continue;
       const key = outputKey(bench, e.machine, e.file, output);
       if (seen.has(key)) continue;
       seen.add(key);

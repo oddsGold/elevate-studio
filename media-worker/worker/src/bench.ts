@@ -8,7 +8,15 @@ export const BENCH_MACHINES = {
 } as const;
 export type BenchMachine = keyof typeof BENCH_MACHINES;
 
-export const BENCH_METHODS = ["full", "seek", "keyframe", "proxy"] as const;
+const PROXY_LEVELS = ["high", "medium", "low"];
+export const BENCH_OUTPUTS: Record<string, string[]> = {
+  full: ["full"],
+  seek: ["seek"],
+  keyframe: ["keyframe"],
+  proxy: ["proxy", "audio"],
+  proxy3: [...PROXY_LEVELS, "audio"].map((name) => `proxy3-${name}`),
+  "proxy3-separate": [...PROXY_LEVELS, "audio"].map((name) => `proxy3-separate-${name}`),
+};
 export const MAX_BENCH_ROUNDS = 5;
 export const BENCH_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 export const MAX_BENCH_EVENT_BYTES = 8192;
@@ -63,7 +71,7 @@ export function parseBenchPlan(raw: string): BenchPlan | null {
     !Array.isArray(methods) ||
     methods.length === 0 ||
     new Set(methods).size !== methods.length ||
-    !methods.every((method) => BENCH_METHODS.includes(method))
+    !methods.every((method) => typeof method === "string" && Object.hasOwn(BENCH_OUTPUTS, method))
   ) {
     return null;
   }
@@ -76,7 +84,7 @@ export function parseBenchPlan(raw: string): BenchPlan | null {
   }
   if (!outputUrls || typeof outputUrls !== "object" || Array.isArray(outputUrls)) return null;
   const outputs = Object.entries(outputUrls);
-  const named = methods.includes("proxy") ? [...methods, "audio"] : methods;
+  const named = (methods as string[]).flatMap((method) => BENCH_OUTPUTS[method]);
   if (!outputs.every(([name, url]) => named.includes(name) && isHttps(url))) return null;
   return {
     benchId,
