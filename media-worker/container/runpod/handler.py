@@ -1,0 +1,38 @@
+"""Runpod serverless handler for the media worker bench.
+
+Runs one bench plan (one file on one machine, every round) with the same
+Node code as the Cloudflare bench and returns its results.
+"""
+
+import json
+import os
+import subprocess
+import tempfile
+import time
+
+import runpod
+
+WORKER_STARTED_AT = int(time.time() * 1000)
+
+
+def handler(job):
+    with tempfile.TemporaryDirectory() as work_dir:
+        input_file = os.path.join(work_dir, "input.json")
+        output_file = os.path.join(work_dir, "output.json")
+        with open(input_file, "w") as f:
+            json.dump(job["input"], f)
+        done = subprocess.run(
+            ["node", "src/runpod-main.ts", input_file, output_file],
+            cwd="/app",
+            env={**os.environ, "BENCH_WORKER_STARTED_AT": str(WORKER_STARTED_AT)},
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        if done.returncode != 0:
+            return {"error": done.stderr[-4000:] or f"Bench exited with {done.returncode}"}
+        with open(output_file) as f:
+            return json.load(f)
+
+
+runpod.serverless.start({"handler": handler})

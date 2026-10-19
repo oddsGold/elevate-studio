@@ -25,7 +25,7 @@ export type BenchMethod = ThumbnailMethod | ProxyMethod;
 const isBenchMethod = (value: string): value is BenchMethod =>
   (PROXY_METHODS as readonly string[]).includes(value) || isThumbnailMethod(value);
 
-export type BenchConfig = {
+export type BenchRun = {
   id: string;
   machine: string;
   file: string;
@@ -33,9 +33,9 @@ export type BenchConfig = {
   methods: BenchMethod[];
   rounds: number;
   outputUrls: Partial<Record<string, string>>;
-  resultsUrl: string;
-  secret: string;
 };
+
+export type BenchConfig = BenchRun & { resultsUrl: string; secret: string };
 
 export type BenchResult = {
   benchId: string;
@@ -82,24 +82,59 @@ export function benchConfig(env: Record<string, string | undefined>): BenchConfi
     if (!value) throw new Error(`${name} is not set`);
     return value;
   };
-  const methods = need("BENCH_METHODS").split(",");
-  if (methods.length === 0 || !methods.every(isBenchMethod)) {
-    throw new Error("BENCH_METHODS is invalid");
-  }
-  const rounds = Number(need("BENCH_ROUNDS"));
-  if (!Number.isInteger(rounds) || rounds < 1 || rounds > MAX_BENCH_ROUNDS) {
-    throw new Error("BENCH_ROUNDS is invalid");
-  }
   return {
-    id: env.BENCH_ID,
-    machine: need("BENCH_MACHINE"),
-    file: need("BENCH_FILE"),
-    sourceUrl: need("BENCH_SOURCE_URL"),
-    methods,
-    rounds,
-    outputUrls: env.BENCH_OUTPUT_URLS ? JSON.parse(env.BENCH_OUTPUT_URLS) : {},
+    ...benchRun({
+      id: env.BENCH_ID,
+      machine: need("BENCH_MACHINE"),
+      file: need("BENCH_FILE"),
+      sourceUrl: need("BENCH_SOURCE_URL"),
+      methods: need("BENCH_METHODS").split(","),
+      rounds: Number(need("BENCH_ROUNDS")),
+      outputUrls: env.BENCH_OUTPUT_URLS ? JSON.parse(env.BENCH_OUTPUT_URLS) : {},
+    }),
     resultsUrl: need("BENCH_RESULTS_URL"),
     secret: need("PROCESSING_HMAC_SECRET"),
+  };
+}
+
+const isText = (value: unknown): value is string => typeof value === "string" && value !== "";
+
+export function benchRun(input: unknown): BenchRun {
+  const run = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+  for (const name of ["id", "machine", "file", "sourceUrl"] as const) {
+    if (!isText(run[name])) throw new Error(`Bench ${name} is not set`);
+  }
+  const { methods, rounds, outputUrls = {} } = run;
+  if (
+    !Array.isArray(methods) ||
+    methods.length === 0 ||
+    !methods.every((method) => typeof method === "string" && isBenchMethod(method))
+  ) {
+    throw new Error("Bench methods are invalid");
+  }
+  if (
+    typeof rounds !== "number" ||
+    !Number.isInteger(rounds) ||
+    rounds < 1 ||
+    rounds > MAX_BENCH_ROUNDS
+  ) {
+    throw new Error("Bench rounds are invalid");
+  }
+  if (
+    typeof outputUrls !== "object" ||
+    outputUrls === null ||
+    !Object.values(outputUrls).every(isText)
+  ) {
+    throw new Error("Bench output URLs are invalid");
+  }
+  return {
+    id: run.id as string,
+    machine: run.machine as string,
+    file: run.file as string,
+    sourceUrl: run.sourceUrl as string,
+    methods,
+    rounds,
+    outputUrls: outputUrls as Record<string, string>,
   };
 }
 
@@ -152,8 +187,8 @@ export async function childCpuMs() {
 const errorText = (err: unknown) =>
   (err instanceof Error ? err.message : String(err)).slice(0, MAX_ERROR_LENGTH) || "Unknown error";
 
-async function benchRun(
-  config: BenchConfig,
+async function benchOnce(
+  config: BenchRun,
   tools: BenchTools,
   method: BenchMethod,
   round: number,
@@ -262,26 +297,25 @@ async function benchRun(
   return result;
 }
 
-export async function runBench(
-  config: BenchConfig,
-  tools: BenchTools = {
-    download,
-    probe,
-    makeThumbnails,
-    makeWaveform,
-    makeProxy,
-    makeAudioProxy,
-    makeProxyLevel,
-    makeProxyLevels,
-    childCpuMs,
-    upload,
-    uploadFile,
-    report: benchReporter(config.resultsUrl, config.secret),
-  },
-) {
+export const benchTools = (report: BenchTools["report"]): BenchTools => ({
+  download,
+  probe,
+  makeThumbnails,
+  makeWaveform,
+  makeProxy,
+  makeAudioProxy,
+  makeProxyLevel,
+  makeProxyLevels,
+  childCpuMs,
+  upload,
+  uploadFile,
+  report,
+});
+
+export async function runBench(config: BenchRun, tools: BenchTools) {
   for (let round = 1; round <= config.rounds; round++) {
     for (const method of config.methods) {
-      const result = await benchRun(config, tools, method, round);
+      const result = await benchOnce(config, tools, method, round);
       console.log(JSON.stringify(result));
       await tools.report(result);
     }

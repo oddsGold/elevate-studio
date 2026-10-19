@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { benchConfig, runBench } from "./bench.ts";
+import { benchConfig, benchReporter, benchTools, runBench } from "./bench.ts";
 import { probe } from "./ffmpeg.ts";
 import { MAX_ERROR_LENGTH, platformClient } from "./platform.ts";
 import { makeThumbnails } from "./thumbnails.ts";
@@ -81,7 +81,9 @@ async function main() {
 
 const bench = benchConfig(process.env);
 
-(bench ? runBench(bench) : main()).catch((err) => {
-  console.error(err);
-  process.exitCode = 1;
-});
+(bench ? runBench(bench, benchTools(benchReporter(bench.resultsUrl, bench.secret))) : main()).catch(
+  (err) => {
+    console.error(err);
+    process.exitCode = 1;
+  },
+);

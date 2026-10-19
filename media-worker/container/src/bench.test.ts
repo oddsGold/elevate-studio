@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   benchConfig,
   benchReporter,
+  benchRun,
   parseChildCpuMs,
   runBench,
   type BenchConfig,
@@ -52,8 +53,8 @@ describe("benchConfig", () => {
   });
 
   it("refuses unknown methods and too many rounds", () => {
-    expect(() => benchConfig({ ...ENV, BENCH_METHODS: "full,fast" })).toThrow("BENCH_METHODS");
-    expect(() => benchConfig({ ...ENV, BENCH_ROUNDS: "9" })).toThrow("BENCH_ROUNDS");
+    expect(() => benchConfig({ ...ENV, BENCH_METHODS: "full,fast" })).toThrow("methods");
+    expect(() => benchConfig({ ...ENV, BENCH_ROUNDS: "9" })).toThrow("rounds");
     expect(() => benchConfig({ ...ENV, BENCH_SOURCE_URL: "" })).toThrow("BENCH_SOURCE_URL");
   });
 });
@@ -117,6 +118,35 @@ function fakeTools(failMethod?: string) {
   };
   return { tools, reports, uploads };
 }
+
+describe("benchRun", () => {
+  const RUN = {
+    id: "b1",
+    machine: "runpod-8v",
+    file: "phone",
+    sourceUrl: "https://r2.test/phone",
+    methods: ["proxy3"],
+    rounds: 3,
+    outputUrls: { "proxy3-high": "https://r2.test/h.mp4" },
+  };
+
+  it("takes a plan sent as JSON and leaves out anything else", () => {
+    expect(benchRun({ ...RUN, submittedAt: 1, resultsUrl: "https://r2.test/r.json" })).toEqual(RUN);
+    expect(benchRun({ ...RUN, outputUrls: undefined }).outputUrls).toEqual({});
+  });
+
+  it.each([
+    ["no plan", null],
+    ["no machine", { ...RUN, machine: "" }],
+    ["an unknown method", { ...RUN, methods: ["proxy3", "fast"] }],
+    ["no methods", { ...RUN, methods: [] }],
+    ["rounds as text", { ...RUN, rounds: "3" }],
+    ["too many rounds", { ...RUN, rounds: 6 }],
+    ["an output URL that is not text", { ...RUN, outputUrls: { "proxy3-high": 1 } }],
+  ])("refuses %s", (_name, input) => {
+    expect(() => benchRun(input)).toThrow();
+  });
+});
 
 describe("runBench", () => {
   it("runs every method each round, times each step and keeps the first strip", async () => {
