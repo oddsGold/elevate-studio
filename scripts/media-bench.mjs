@@ -39,7 +39,7 @@ const DEFAULTS = {
 };
 const MACHINES = ["standard-1", "standard-2", "standard-4"];
 const RUNPOD_MACHINES = { "runpod-4v": 4, "runpod-8v": 8, "runpod-16v": 16 };
-const RUNPOD_IMAGE = "ghcr.io/matveift-cmyk/elevate-media-worker-runpod:develop";
+const RUNPOD_IMAGE = "ghcr.io/elevate-studio-dev/elevate-media-worker-runpod:develop";
 const RUNPOD_REGISTRY_AUTH = "ghcr-elevate";
 const RUNPOD_TEMPLATE = "elevate-bench";
 const THUMBNAIL_METHODS = ["full", "seek", "keyframe"];
