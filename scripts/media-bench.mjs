@@ -20,7 +20,8 @@ const USAGE = `Media worker bench (staging)
 
 Machines: standard-1, standard-2, standard-4 (Cloudflare),
           runpod-4v, runpod-8v, runpod-16v (Runpod serverless CPU, cpu5c).
-          Runpod endpoints are made or updated with runpod-endpoints first.
+          The Runpod endpoints are made in the console once (see runpodEndpoints);
+          runpod-endpoints points their template at an image.
 
 Methods: full, seek, keyframe (thumbnails + waveform), proxy (proxy + audio copy),
          proxy3 (high, medium, low + audio copy from one ffmpeg run),
@@ -38,18 +39,9 @@ const DEFAULTS = {
 };
 const MACHINES = ["standard-1", "standard-2", "standard-4"];
 const RUNPOD_MACHINES = { "runpod-4v": 4, "runpod-8v": 8, "runpod-16v": 16 };
-const RUNPOD_CPU = "cpu5c";
 const RUNPOD_IMAGE = "ghcr.io/matveift-cmyk/elevate-media-worker-runpod:develop";
 const RUNPOD_REGISTRY_AUTH = "ghcr-elevate";
 const RUNPOD_TEMPLATE = "elevate-bench";
-const RUNPOD_ENDPOINT = {
-  cpuFlavorIds: [RUNPOD_CPU],
-  workersMin: 0,
-  workersMax: 4,
-  idleTimeout: 5,
-  executionTimeoutMs: 3 * 60 * 60 * 1000,
-  flashboot: true,
-};
 const THUMBNAIL_METHODS = ["full", "seek", "keyframe"];
 const PROXY_METHODS = ["proxy3", "proxy3-separate"];
 const PROXY_LEVELS = ["high", "medium", "low"];
@@ -138,6 +130,11 @@ async function runpod(path, { method = "GET", body, api = "https://rest.runpod.i
 
 const runpodEndpointName = (machine) => `elevate-bench-${RUNPOD_MACHINES[machine]}v`;
 
+// Runpod's REST API makes GPU endpoints even when asked for CPU, so the three
+// CPU endpoints are made once in the console from the elevate-bench template:
+// CPU, 5 GHz, Compute-Optimized, 4 / 8 / 16 vCPUs, 3 max workers, FlashBoot,
+// 10800 s execution timeout. This command points the template at an image
+// and checks that the endpoints are there.
 async function runpodEndpoints({ image = RUNPOD_IMAGE }) {
   const auths = await runpod("/containerregistryauth");
   const auth = auths.find((a) => a.name === RUNPOD_REGISTRY_AUTH);
@@ -158,14 +155,14 @@ async function runpodEndpoints({ image = RUNPOD_IMAGE }) {
       });
   console.log(`template ${template.name} (${template.id}): ${template.imageName}`);
   const endpoints = await runpod("/endpoints");
-  for (const [machine, vcpuCount] of Object.entries(RUNPOD_MACHINES)) {
+  for (const machine of Object.keys(RUNPOD_MACHINES)) {
     const name = runpodEndpointName(machine);
-    const body = { ...RUNPOD_ENDPOINT, name, templateId: template.id, vcpuCount };
-    const found = endpoints.find((e) => e.name === name);
-    const endpoint = found
-      ? await runpod(`/endpoints/${found.id}`, { method: "PATCH", body })
-      : await runpod("/endpoints", { method: "POST", body: { ...body, computeType: "CPU" } });
-    console.log(`${machine}: endpoint ${endpoint.name} (${endpoint.id})`);
+    const endpoint = endpoints.find((e) => e.name === name);
+    if (!endpoint) console.log(`${machine}: no endpoint ${name}; make it in the Runpod console`);
+    else if (endpoint.gpuTypeIds?.length) console.log(`${machine}: ${name} is a GPU endpoint`);
+    else if (endpoint.templateId !== template.id)
+      console.log(`${machine}: ${name} uses another template`);
+    else console.log(`${machine}: endpoint ${name} (${endpoint.id})`);
   }
 }
 
