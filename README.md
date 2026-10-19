@@ -34,7 +34,7 @@ Before deploying, switch to R2: create a bucket and an API token in the Cloudfla
 
 ### Editor
 
-The editor is a separate repository, [Elevate-Studio-Metal](https://github.com/matveift-cmyk/Elevate-Studio-Metal). Its web build is served by this app at `/editor?project=<id>` (signed-in users only); clicking a project on Home or creating a new one opens it there, and the editor's Home button returns to `/`.
+The editor is a separate repository, [Elevate-Studio-Metal](https://github.com/Elevate-Studio-Dev/Elevate-Studio-Metal). Its web build is served by this app at `/editor?project=<id>` (signed-in users only); clicking a project on Home or creating a new one opens it there, and the editor's Home button returns to `/`.
 
 The build is not committed (`public/editor/` is in `.gitignore`). To get it locally, check out Metal next to this repository and run:
 
