@@ -60,14 +60,52 @@ export function proxyArgs(source: string, output: string) {
   ];
 }
 
-export function audioProxyArgs(source: string, output: string) {
+export const PROXY_LEVELS = [
+  { name: "high", maxEdge: 1920, crf: 23, maxrateKbps: 6000 },
+  { name: "medium", maxEdge: 1280, crf: 24, maxrateKbps: 3000 },
+  { name: "low", maxEdge: 640, crf: 28, maxrateKbps: 800 },
+] as const;
+
+export type ProxyLevel = (typeof PROXY_LEVELS)[number];
+export type ProxyLevelName = ProxyLevel["name"];
+export type ProxyOutput = { level: ProxyLevel; path: string };
+
+export function proxyLevelOutputArgs(level: ProxyLevel, output: string) {
   return [
-    "-v",
-    "error",
-    "-nostdin",
-    "-y",
-    "-i",
-    source,
+    "-sn",
+    "-dn",
+    "-vf",
+    proxyScaleFilter(level.maxEdge),
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-crf",
+    String(level.crf),
+    "-maxrate",
+    `${level.maxrateKbps}k`,
+    "-bufsize",
+    `${level.maxrateKbps * 2}k`,
+    "-force_key_frames",
+    `expr:gte(t,n_forced*${PROXY_KEYFRAME_INTERVAL_SEC})`,
+    "-pix_fmt",
+    "yuv420p",
+    "-an",
+    "-movflags",
+    "+faststart",
+    output,
+  ];
+}
+
+export function proxyLevelsFor(info: MediaInfo): ProxyLevel[] {
+  if (!info.width || !info.height) return [...PROXY_LEVELS];
+  const edge = Math.max(info.width, info.height);
+  const top = PROXY_LEVELS.findLastIndex((level) => level.maxEdge >= edge);
+  return PROXY_LEVELS.slice(Math.max(top, 0));
+}
+
+function audioOutputArgs(output: string) {
+  return [
     "-vn",
     "-sn",
     "-dn",
@@ -81,11 +119,56 @@ export function audioProxyArgs(source: string, output: string) {
   ];
 }
 
+export function proxyLevelsArgs(source: string, outputs: ProxyOutput[], audio?: string) {
+  return [
+    "-v",
+    "error",
+    "-nostdin",
+    "-y",
+    "-i",
+    source,
+    ...outputs.flatMap(({ level, path }) => proxyLevelOutputArgs(level, path)),
+    ...(audio ? audioOutputArgs(audio) : []),
+  ];
+}
+
+export function audioProxyArgs(source: string, output: string) {
+  return ["-v", "error", "-nostdin", "-y", "-i", source, ...audioOutputArgs(output)];
+}
+
 export async function makeProxy(source: string, info: MediaInfo, workDir: string) {
   if (!info.hasVideo) throw new Error("File has no video track");
   const output = join(workDir, "proxy.mp4");
   await run("ffmpeg", proxyArgs(source, output));
   return output;
+}
+
+const levelOutput = (level: ProxyLevel, workDir: string) => ({
+  level,
+  path: join(workDir, `proxy-${level.name}.mp4`),
+});
+
+export async function makeProxyLevel(
+  source: string,
+  info: MediaInfo,
+  workDir: string,
+  level: ProxyLevel,
+) {
+  if (!info.hasVideo) throw new Error("File has no video track");
+  const output = levelOutput(level, workDir);
+  await run("ffmpeg", proxyLevelsArgs(source, [output]));
+  return output.path;
+}
+
+export async function makeProxyLevels(source: string, info: MediaInfo, workDir: string) {
+  if (!info.hasVideo) throw new Error("File has no video track");
+  const outputs = proxyLevelsFor(info).map((level) => levelOutput(level, workDir));
+  const audio = info.hasAudio ? join(workDir, "audio.m4a") : undefined;
+  await run("ffmpeg", proxyLevelsArgs(source, outputs, audio));
+  const levels: Partial<Record<ProxyLevelName, string>> = Object.fromEntries(
+    outputs.map(({ level, path }) => [level.name, path]),
+  );
+  return { levels, audio };
 }
 
 export async function makeAudioProxy(source: string, info: MediaInfo, workDir: string) {

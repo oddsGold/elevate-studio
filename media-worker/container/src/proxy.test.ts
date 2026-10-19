@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
   audioProxyArgs,
+  PROXY_LEVELS,
   proxyArgs,
+  proxyLevelsArgs,
+  proxyLevelsFor,
   proxyNeeded,
   proxyScaleFilter,
   proxyVideoKbps,
@@ -50,6 +53,96 @@ describe("proxyArgs", () => {
     expect(proxyScaleFilter()).toBe(
       "scale=w='min(1920,iw)':h='min(1920,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
     );
+  });
+});
+
+describe("proxyLevelsArgs", () => {
+  const [high, medium, low] = PROXY_LEVELS;
+
+  it("has the client's three levels", () => {
+    expect(PROXY_LEVELS).toEqual([
+      { name: "high", maxEdge: 1920, crf: 23, maxrateKbps: 6000 },
+      { name: "medium", maxEdge: 1280, crf: 24, maxrateKbps: 3000 },
+      { name: "low", maxEdge: 640, crf: 28, maxrateKbps: 800 },
+    ]);
+  });
+
+  it("reads the source once and writes every level as its own output", () => {
+    const args = proxyLevelsArgs("src", [
+      { level: high, path: "high.mp4" },
+      { level: medium, path: "medium.mp4" },
+      { level: low, path: "low.mp4" },
+    ]);
+    expect(args.filter((arg) => arg === "-i")).toHaveLength(1);
+    expect(args.slice(0, 6)).toEqual(["-v", "error", "-nostdin", "-y", "-i", "src"]);
+    const outputs = ["high.mp4", "medium.mp4", "low.mp4"].map((file) => args.indexOf(file));
+    expect(outputs.every((index, i) => index > (outputs[i - 1] ?? 0))).toBe(true);
+    expect(args.at(-1)).toBe("low.mp4");
+  });
+
+  it("writes the audio copy as one more output of the same run", () => {
+    const args = proxyLevelsArgs("src", [{ level: low, path: "low.mp4" }], "audio.m4a");
+    expect(args.filter((arg) => arg === "-i")).toHaveLength(1);
+    expect(args.slice(args.indexOf("low.mp4") + 1)).toEqual([
+      "-vn",
+      "-sn",
+      "-dn",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "128k",
+      "-movflags",
+      "+faststart",
+      "audio.m4a",
+    ]);
+  });
+
+  it("caps quality and bitrate per level with a keyframe every second", () => {
+    const args = proxyLevelsArgs("src", [{ level: medium, path: "medium.mp4" }]);
+    expect(args.slice(6)).toEqual([
+      "-sn",
+      "-dn",
+      "-vf",
+      proxyScaleFilter(1280),
+      "-c:v",
+      "libx264",
+      "-preset",
+      "veryfast",
+      "-crf",
+      "24",
+      "-maxrate",
+      "3000k",
+      "-bufsize",
+      "6000k",
+      "-force_key_frames",
+      "expr:gte(t,n_forced*1)",
+      "-pix_fmt",
+      "yuv420p",
+      "-an",
+      "-movflags",
+      "+faststart",
+      "medium.mp4",
+    ]);
+  });
+});
+
+describe("proxyLevelsFor", () => {
+  const levels = (width?: number, height?: number) =>
+    proxyLevelsFor({ durationSeconds: 1, hasVideo: true, hasAudio: false, width, height }).map(
+      (level) => level.name,
+    );
+
+  it("skips the levels above the first one the source fits under", () => {
+    expect(levels(3840, 2160)).toEqual(["high", "medium", "low"]);
+    expect(levels(1080, 1920)).toEqual(["high", "medium", "low"]);
+    expect(levels(1280, 720)).toEqual(["medium", "low"]);
+    expect(levels(854, 480)).toEqual(["medium", "low"]);
+    expect(levels(640, 360)).toEqual(["low"]);
+    expect(levels(320, 240)).toEqual(["low"]);
+  });
+
+  it("makes every level when the size is unknown", () => {
+    expect(levels()).toEqual(["high", "medium", "low"]);
   });
 });
 

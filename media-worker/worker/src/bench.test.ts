@@ -47,6 +47,19 @@ describe("parseBenchPlan", () => {
     expect(parseBenchPlan(JSON.stringify(plan))).toEqual(plan);
   });
 
+  it("accepts the three-level proxy methods with an output per level and audio", () => {
+    const plan = {
+      ...PLAN,
+      methods: ["proxy3", "proxy3-separate"],
+      outputUrls: {
+        "proxy3-high": "https://r2.test/h.mp4",
+        "proxy3-separate-low": "https://r2.test/l.mp4",
+        "proxy3-audio": "https://r2.test/a.m4a",
+      },
+    };
+    expect(parseBenchPlan(JSON.stringify(plan))).toEqual(plan);
+  });
+
   it.each([
     ["an unknown machine", { machine: "standard-3" }],
     ["a plain http source", { sourceUrl: "http://r2.test/x" }],
@@ -57,6 +70,8 @@ describe("parseBenchPlan", () => {
     ["a fractional round count", { rounds: 1.5 }],
     ["a strip for a method that does not run", { outputUrls: { seek: "https://r2.test/s" } }],
     ["an audio output without the proxy method", { outputUrls: { audio: "https://r2.test/a" } }],
+    ["a level output without its method", { outputUrls: { "proxy3-high": "https://r2.test/h" } }],
+    ["an inherited name as a method", { methods: ["toString"] }],
     ["a file name with a slash", { file: "a/b" }],
   ])("refuses %s", (_name, change) => {
     expect(parseBenchPlan(JSON.stringify({ ...PLAN, ...change }))).toBeNull();

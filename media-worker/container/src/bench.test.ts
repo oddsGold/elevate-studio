@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   benchConfig,
   benchReporter,
+  parseChildCpuMs,
   runBench,
   type BenchConfig,
   type BenchResult,
@@ -60,6 +61,7 @@ describe("benchConfig", () => {
 function fakeTools(failMethod?: string) {
   const reports: BenchResult[] = [];
   const uploads: string[] = [];
+  let cpu = 0;
   const tools: BenchTools = {
     download: vi.fn(async (_url: string, file: string) => writeFile(file, "12345")),
     probe: vi.fn(async () => ({
@@ -84,6 +86,24 @@ function fakeTools(failMethod?: string) {
       await writeFile(file, "aac");
       return file;
     }),
+    makeProxyLevel: vi.fn(async (_source, _info, workDir: string, level) => {
+      const file = join(workDir, `proxy-${level.name}.mp4`);
+      await writeFile(file, level.name);
+      cpu += 1000;
+      return file;
+    }),
+    makeProxyLevels: vi.fn(async (_source, _info, workDir: string) => {
+      const levels = { high: "", medium: "", low: "" };
+      for (const name of ["high", "medium", "low"] as const) {
+        levels[name] = join(workDir, `proxy-${name}.mp4`);
+        await writeFile(levels[name], name);
+      }
+      const audio = join(workDir, "audio.m4a");
+      await writeFile(audio, "aac");
+      cpu += 2500;
+      return { levels, audio };
+    }),
+    childCpuMs: vi.fn(async () => cpu),
     upload: vi.fn(async (url: string) => {
       uploads.push(url);
     }),
@@ -167,6 +187,101 @@ describe("runBench", () => {
     ]);
   });
 
+  it("makes the three levels in one ffmpeg run and keeps their sizes and dimensions", async () => {
+    const { tools, reports, uploads } = fakeTools();
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const env = {
+      ...ENV,
+      BENCH_METHODS: "proxy3",
+      BENCH_ROUNDS: "1",
+      BENCH_OUTPUT_URLS: JSON.stringify({
+        "proxy3-high": "https://r2.test/h.mp4",
+        "proxy3-low": "https://r2.test/l.mp4",
+        "proxy3-audio": "https://r2.test/a.m4a",
+      }),
+    };
+
+    await runBench(benchConfig(env) as BenchConfig, tools);
+
+    expect(reports[0]).toMatchObject({
+      method: "proxy3",
+      proxyNeeded: false,
+      proxies: {
+        high: { bytes: 4, width: 1920, height: 1080 },
+        medium: { bytes: 6 },
+        low: { bytes: 3 },
+      },
+      audioBytes: 3,
+      cpu: { proxies: 2500 },
+    });
+    expect(Object.keys(reports[0].timings)).toEqual([
+      "download",
+      "probe",
+      "proxies",
+      "upload high",
+      "upload low",
+      "upload audio",
+    ]);
+    expect(tools.makeProxyLevel).not.toHaveBeenCalled();
+    expect(tools.makeAudioProxy).not.toHaveBeenCalled();
+    expect(uploads).toEqual([
+      "https://r2.test/h.mp4",
+      "https://r2.test/l.mp4",
+      "https://r2.test/a.m4a",
+    ]);
+  });
+
+  it("makes the three levels one ffmpeg run at a time with their own timings", async () => {
+    const { tools, reports } = fakeTools();
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const env = { ...ENV, BENCH_METHODS: "proxy3-separate", BENCH_ROUNDS: "1" };
+    delete (env as Partial<typeof env>).BENCH_OUTPUT_URLS;
+
+    await runBench(benchConfig(env) as BenchConfig, tools);
+
+    expect(Object.keys(reports[0].timings)).toEqual([
+      "download",
+      "probe",
+      "proxy high",
+      "proxy medium",
+      "proxy low",
+      "audio",
+    ]);
+    expect(reports[0].audioBytes).toBe(3);
+    expect(reports[0].cpu).toEqual({
+      "proxy high": 1000,
+      "proxy medium": 1000,
+      "proxy low": 1000,
+    });
+    expect(Object.keys(reports[0].proxies ?? {})).toEqual(["high", "medium", "low"]);
+    expect(tools.makeProxyLevels).not.toHaveBeenCalled();
+  });
+
+  it("skips the levels a smaller source already fits under", async () => {
+    const { tools, reports } = fakeTools();
+    vi.mocked(tools.probe).mockResolvedValue({
+      durationSeconds: 55,
+      hasVideo: true,
+      hasAudio: false,
+      width: 1280,
+      height: 720,
+    });
+    vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const env = { ...ENV, BENCH_METHODS: "proxy3-separate", BENCH_ROUNDS: "1" };
+
+    await runBench(benchConfig(env) as BenchConfig, tools);
+
+    expect(Object.keys(reports[0].timings)).toEqual([
+      "download",
+      "probe",
+      "proxy medium",
+      "proxy low",
+    ]);
+    expect(Object.keys(reports[0].proxies ?? {})).toEqual(["medium", "low"]);
+    expect(reports[0].audioBytes).toBeUndefined();
+    expect(tools.makeAudioProxy).not.toHaveBeenCalled();
+  });
+
   it("records a failed step and goes on with the next run", async () => {
     const { tools, reports } = fakeTools("keyframe");
     vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -176,6 +291,17 @@ describe("runBench", () => {
     expect(reports.map((r) => r.error)).toEqual([undefined, "ffmpeg exited with 1"]);
     expect(reports[1].timings.thumbnails).toBeTypeOf("number");
     expect(reports[1].timings.waveform).toBeUndefined();
+  });
+});
+
+describe("parseChildCpuMs", () => {
+  it("adds the CPU time of finished child processes", () => {
+    const stat = "42 (node (x)) S 1 42 42 0 -1 4194560 100 0 0 0 7 3 1250 50 20 0 11 0 5";
+    expect(parseChildCpuMs(stat)).toBe(13000);
+  });
+
+  it("gives nothing for an unreadable line", () => {
+    expect(parseChildCpuMs("garbage")).toBeUndefined();
   });
 });
 

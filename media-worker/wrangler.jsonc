@@ -42,7 +42,7 @@
           "image": "./container/Dockerfile",
           "image_build_context": "./container",
           "instance_type": "standard-1",
-          "max_instances": 3,
+          "max_instances": 4,
         },
         {
           "class_name": "BenchStandard2",
@@ -50,7 +50,7 @@
           "image": "./container/Dockerfile",
           "image_build_context": "./container",
           "instance_type": "standard-2",
-          "max_instances": 3,
+          "max_instances": 4,
         },
         {
           "class_name": "BenchStandard4",
@@ -58,7 +58,7 @@
           "image": "./container/Dockerfile",
           "image_build_context": "./container",
           "instance_type": "standard-4",
-          "max_instances": 3,
+          "max_instances": 4,
         },
       ],
       "durable_objects": {
