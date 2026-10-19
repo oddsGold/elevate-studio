@@ -35,4 +35,7 @@ def handler(job):
             return json.load(f)
 
 
-runpod.serverless.start({"handler": handler})
+# The SDK starts helper processes. Python 3.14 starts them with forkserver,
+# which imports this file again, so the worker must only start from here.
+if __name__ == "__main__":
+    runpod.serverless.start({"handler": handler})
