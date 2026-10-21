@@ -1,6 +1,8 @@
 import { MAX_ERROR_LENGTH } from "./platform.ts";
 import { benchRun, runBench, type BenchResult, type BenchTools } from "./bench.ts";
 
+export const MAX_RUNPOD_JOBS = 10;
+
 export type RunpodBenchOutput = {
   benchId?: string;
   machine?: string;
@@ -24,6 +26,20 @@ const field = (input: unknown, name: string) =>
   typeof input === "object" && input !== null
     ? (input as Record<string, unknown>)[name]
     : undefined;
+
+export function runpodJobIds(input: unknown) {
+  const jobIds = field(input, "jobIds");
+  if (jobIds === undefined) return null;
+  if (
+    !Array.isArray(jobIds) ||
+    jobIds.length === 0 ||
+    jobIds.length > MAX_RUNPOD_JOBS ||
+    !jobIds.every((id) => typeof id === "string" && id.length > 0 && id.length <= 64)
+  ) {
+    throw new Error("Job ids are invalid");
+  }
+  return jobIds as string[];
+}
 
 const errorText = (err: unknown) =>
   (err instanceof Error ? err.message : String(err)).slice(0, MAX_ERROR_LENGTH) || "Unknown error";

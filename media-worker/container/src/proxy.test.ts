@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  isLongFile,
   audioProxyArgs,
   PROXY_LEVELS,
   proxyArgs,
@@ -166,5 +167,29 @@ describe("audioProxyArgs", () => {
       "+faststart",
       "audio.m4a",
     ]);
+  });
+});
+
+describe("isLongFile", () => {
+  const file = (minutes: number, width: number, height: number) => ({
+    durationSeconds: minutes * 60,
+    hasVideo: true,
+    hasAudio: true,
+    width,
+    height,
+  });
+
+  it("uses 15 minutes for 4K and 30 minutes for 1080p and less", () => {
+    expect(isLongFile(file(15, 3840, 2160))).toBe(false);
+    expect(isLongFile(file(15.1, 3840, 2160))).toBe(true);
+    expect(isLongFile(file(15.1, 2160, 3840))).toBe(true);
+    expect(isLongFile(file(30, 1920, 1080))).toBe(false);
+    expect(isLongFile(file(30.1, 1080, 1920))).toBe(true);
+    expect(isLongFile(file(31, 1280, 720))).toBe(true);
+  });
+
+  it("uses the 1080p limit when the size is unknown", () => {
+    expect(isLongFile({ durationSeconds: 20 * 60, hasVideo: true, hasAudio: false })).toBe(false);
+    expect(isLongFile({ durationSeconds: 31 * 60, hasVideo: true, hasAudio: false })).toBe(true);
   });
 });

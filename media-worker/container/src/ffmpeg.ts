@@ -23,6 +23,7 @@ export type MediaInfo = {
   hasAudio: boolean;
   width?: number;
   height?: number;
+  rotation?: number;
 };
 
 export async function probe(file: string): Promise<MediaInfo> {
@@ -30,21 +31,41 @@ export async function probe(file: string): Promise<MediaInfo> {
     "-v",
     "error",
     "-show_entries",
-    "format=duration:stream=codec_type,width,height",
+    "format=duration:stream=codec_type,width,height:stream_side_data=rotation:stream_tags=rotate",
     "-of",
     "json",
     file,
   ]);
   const info = JSON.parse(output.toString("utf8")) as {
     format?: { duration?: string };
-    streams?: { codec_type?: string; width?: number; height?: number }[];
+    streams?: {
+      codec_type?: string;
+      width?: number;
+      height?: number;
+      side_data_list?: { rotation?: number }[];
+      tags?: { rotate?: string };
+    }[];
   };
   const streams = info.streams ?? [];
   const video = streams.find((stream) => stream.codec_type === "video");
+  const rotation =
+    Number(
+      video?.side_data_list?.find((data) => data.rotation !== undefined)?.rotation ??
+        video?.tags?.rotate ??
+        0,
+    ) || 0;
   return {
     durationSeconds: Number(info.format?.duration ?? 0),
     hasVideo: !!video,
     hasAudio: streams.some((stream) => stream.codec_type === "audio"),
     ...(video?.width && video?.height ? { width: video.width, height: video.height } : {}),
+    ...(rotation ? { rotation } : {}),
   };
+}
+
+export function displaySize(info: MediaInfo) {
+  if (!info.width || !info.height) return {};
+  return Math.abs(info.rotation ?? 0) % 180 === 90
+    ? { width: info.height, height: info.width }
+    : { width: info.width, height: info.height };
 }

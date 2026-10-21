@@ -1,7 +1,7 @@
-"""Runpod serverless handler for the media worker bench.
+"""Runpod serverless handler for the media worker.
 
-Runs one bench plan (one file on one machine, every round) with the same
-Node code as the Cloudflare bench and returns its results.
+Runs one Runpod job with the same Node code as the Cloudflare container:
+the processing jobs of one file ({"jobIds": [...]}) or one bench plan.
 """
 
 import json
@@ -30,7 +30,7 @@ def handler(job):
             text=True,
         )
         if done.returncode != 0:
-            return {"error": done.stderr[-4000:] or f"Bench exited with {done.returncode}"}
+            return {"error": done.stderr[-4000:] or f"Media worker exited with {done.returncode}"}
         with open(output_file) as f:
             return json.load(f)
 

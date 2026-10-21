@@ -2,7 +2,7 @@ name: Runpod image
 
 on:
   push:
-    branches: [develop]
+    branches: [develop, main]
     paths:
       - "media-worker/container/**"
       - ".github/workflows/runpod-image.yml"
@@ -18,8 +18,13 @@ permissions:
 
 jobs:
   image:
+    if: github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+
+    env:
+      TEMPLATE_ID: ${{ github.ref == 'refs/heads/main' && vars.RUNPOD_TEMPLATE_PRODUCTION || vars.RUNPOD_TEMPLATE_STAGING }}
+      RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
 
     steps:
       - uses: actions/checkout@v7
@@ -46,6 +51,17 @@ jobs:
           push: true
           tags: |
             ${{ env.IMAGE }}:${{ github.sha }}
-            ${{ env.IMAGE }}:develop
+            ${{ env.IMAGE }}:${{ github.ref_name }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Point the Runpod template at the image
+        run: |
+          if [ -z "$TEMPLATE_ID" ] || [ -z "$RUNPOD_API_KEY" ]; then
+            echo "::warning title=Runpod (${GITHUB_REF_NAME})::RUNPOD_API_KEY or the template variable is not set, so the endpoint keeps its old image."
+            exit 0
+          fi
+          curl --fail-with-body -sS -X PATCH "https://rest.runpod.io/v1/templates/$TEMPLATE_ID" \
+            -H "authorization: Bearer $RUNPOD_API_KEY" \
+            -H "content-type: application/json" \
+            -d "{\"imageName\": \"$IMAGE:$GITHUB_SHA\"}" | jq '{id, name, imageName}'

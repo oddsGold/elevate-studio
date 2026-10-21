@@ -97,6 +97,13 @@ export function proxyLevelOutputArgs(level: ProxyLevel, output: string) {
   ];
 }
 
+export const LONG_FILE_SECONDS = { uhd: 15 * 60, hd: 30 * 60 } as const;
+
+export function isLongFile(info: MediaInfo) {
+  const uhd = !!info.width && !!info.height && Math.max(info.width, info.height) > 1920;
+  return info.durationSeconds > (uhd ? LONG_FILE_SECONDS.uhd : LONG_FILE_SECONDS.hd);
+}
+
 export function proxyLevelsFor(info: MediaInfo): ProxyLevel[] {
   if (!info.width || !info.height) return [...PROXY_LEVELS];
   const edge = Math.max(info.width, info.height);
