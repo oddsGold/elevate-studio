@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { BenchResult, BenchTools } from "./bench.ts";
-import { runpodBench } from "./runpod.ts";
+import { runpodBench, runpodJobIds } from "./runpod.ts";
 
 const INPUT = {
   id: "b1",
@@ -91,5 +91,22 @@ describe("runpodBench", () => {
     await runpodBench({ ...INPUT, methods: ["fast"], resultsUrl: undefined }, d);
 
     expect(d.save).not.toHaveBeenCalled();
+  });
+});
+
+describe("runpodJobIds", () => {
+  it("reads the job ids of a processing job", () => {
+    expect(runpodJobIds({ jobIds: ["j1", "j2"] })).toEqual(["j1", "j2"]);
+  });
+
+  it("leaves bench plans alone", () => {
+    expect(runpodJobIds(INPUT)).toBeNull();
+    expect(runpodJobIds(null)).toBeNull();
+  });
+
+  it("refuses broken job ids", () => {
+    for (const jobIds of [[], "j1", [""], [1], Array.from({ length: 11 }, (_, i) => `j${i}`)]) {
+      expect(() => runpodJobIds({ jobIds })).toThrow("Job ids are invalid");
+    }
   });
 });

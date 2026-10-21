@@ -7,15 +7,26 @@ export const MAX_ERROR_LENGTH = 2000;
 const ATTEMPTS = 3;
 const RETRY_DELAY_MS = 1000;
 
-export type JobType = "THUMBNAIL" | "WAVEFORM";
+export type JobType = "THUMBNAIL" | "WAVEFORM" | "PROXY";
+export type ProxyOutputName = "high" | "medium" | "low" | "audio";
+export type Upload = { url: string; contentType: string };
+
+export type ClaimedJob =
+  | { id: string; type: "THUMBNAIL" | "WAVEFORM"; upload: Upload }
+  | { id: string; type: "PROXY"; full: boolean; uploads: Record<ProxyOutputName, Upload> };
 
 export type Claim = {
   asset: { id: string; kind: "VIDEO" | "AUDIO" | "IMAGE"; sizeBytes: number };
   source: string | null;
-  jobs: { id: string; type: JobType; upload: { url: string; contentType: string } }[];
+  jobs: ClaimedJob[];
 };
 
-export type JobResult = { status: "succeeded" } | { status: "failed"; error: string };
+export type MediaSummary = { durationMs: number; width?: number; height?: number };
+
+export type JobResult =
+  | { status: "succeeded"; media?: MediaSummary; outputs?: ProxyOutputName[] }
+  | { status: "deferred"; reason: "LONG_FILE"; media: MediaSummary }
+  | { status: "failed"; error: string };
 
 export function signRequest(secret: string, timestamp: string, body: string) {
   return createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex");
@@ -71,6 +82,13 @@ export function platformClient(baseUrl: string, secret: string, retryDelayMs = R
 
   return {
     claim: (jobIds: string[]) => post("/api/internal/jobs/claim", { jobIds }) as Promise<Claim>,
+    heartbeat: async (jobIds: string[]) => {
+      try {
+        await send("/api/internal/jobs/heartbeat", { jobIds });
+      } catch (err) {
+        console.error("Heartbeat was not accepted", (err as Error).message);
+      }
+    },
     complete: (jobId: string, result: JobResult) =>
       post(`/api/internal/jobs/${encodeURIComponent(jobId)}/complete`, result),
   };

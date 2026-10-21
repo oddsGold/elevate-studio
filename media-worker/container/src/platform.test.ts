@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { platformClient, SIGNATURE_HEADER, signRequest, TIMESTAMP_HEADER } from "./platform.ts";
 
 const SECRET = "s".repeat(32);
@@ -65,5 +65,18 @@ describe("platformClient", () => {
       platformClient(refused.url, SECRET, 1).complete("j1", { status: "succeeded" }),
     ).rejects.toThrow("answered 422");
     expect(refused.seen).toHaveLength(1);
+  });
+
+  it("sends heartbeats once and never throws", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { url, seen } = await serve([404]);
+
+    await expect(platformClient(url, SECRET, 1).heartbeat(["j1"])).resolves.toBeUndefined();
+
+    expect(seen.map((call) => [call.url, call.body])).toEqual([
+      ["/api/internal/jobs/heartbeat", '{"jobIds":["j1"]}'],
+    ]);
+    expect(errors).toHaveBeenCalledTimes(1);
+    errors.mockRestore();
   });
 });
