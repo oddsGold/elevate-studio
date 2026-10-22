@@ -32,6 +32,8 @@ const schema = z
       z.string().min(32, "PROCESSING_HMAC_SECRET must be at least 32 characters").optional(),
     ),
     MEDIA_WORKER_URL: optional.pipe(z.url().optional()),
+    RUNPOD_API_KEY: optional,
+    RUNPOD_ENDPOINT_ID: optional,
     CRON_SECRET: optional.pipe(
       z.string().min(32, "CRON_SECRET must be at least 32 characters").optional(),
     ),
@@ -43,6 +45,14 @@ const schema = z
   .refine((value) => !value.MEDIA_WORKER_URL || Boolean(value.PROCESSING_HMAC_SECRET), {
     path: ["PROCESSING_HMAC_SECRET"],
     message: "MEDIA_WORKER_URL needs PROCESSING_HMAC_SECRET",
+  })
+  .refine((value) => Boolean(value.RUNPOD_API_KEY) === Boolean(value.RUNPOD_ENDPOINT_ID), {
+    path: ["RUNPOD_ENDPOINT_ID"],
+    message: "RUNPOD_API_KEY and RUNPOD_ENDPOINT_ID must be set together",
+  })
+  .refine((value) => !value.RUNPOD_API_KEY || Boolean(value.PROCESSING_HMAC_SECRET), {
+    path: ["PROCESSING_HMAC_SECRET"],
+    message: "RUNPOD_API_KEY needs PROCESSING_HMAC_SECRET",
   })
   .refine(
     (value) =>

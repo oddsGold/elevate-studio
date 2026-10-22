@@ -35,15 +35,21 @@ export async function listProjectAssets(userId: string, projectId: string) {
   const sign = (key: string) => signedMediaUrl(key, signedAt);
   const processing = await assetsProcessing(assets);
   return Promise.all(
-    assets.map(async (asset) => ({
-      ...toEditorAssetDTO(asset),
-      processing: processing.get(asset.id)!,
-      sourceUrl: await sign(asset.sourceKey),
-      ...(asset.proxyKey ? { proxyUrl: await sign(asset.proxyKey) } : {}),
-      ...(asset.audioProxyKey ? { audioProxyUrl: await sign(asset.audioProxyKey) } : {}),
-      ...(asset.thumbKey ? { thumbUrl: await sign(asset.thumbKey) } : {}),
-      ...(asset.waveformKey ? { waveformUrl: await sign(asset.waveformKey) } : {}),
-    })),
+    assets.map(async (asset) => {
+      const dto = toEditorAssetDTO(asset);
+      return {
+        ...dto,
+        processing: processing.get(asset.id)!,
+        sourceUrl: await sign(asset.sourceKey),
+        ...(dto.proxyR2Key ? { proxyUrl: await sign(dto.proxyR2Key) } : {}),
+        ...(asset.proxyHighKey ? { proxyHighUrl: await sign(asset.proxyHighKey) } : {}),
+        ...(asset.proxyMediumKey ? { proxyMediumUrl: await sign(asset.proxyMediumKey) } : {}),
+        ...(asset.proxyLowKey ? { proxyLowUrl: await sign(asset.proxyLowKey) } : {}),
+        ...(asset.audioProxyKey ? { audioProxyUrl: await sign(asset.audioProxyKey) } : {}),
+        ...(asset.thumbKey ? { thumbUrl: await sign(asset.thumbKey) } : {}),
+        ...(asset.waveformKey ? { waveformUrl: await sign(asset.waveformKey) } : {}),
+      };
+    }),
   );
 }
 

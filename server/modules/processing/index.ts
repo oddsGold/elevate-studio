@@ -10,9 +10,10 @@ import { notFound } from "@/server/http/errors";
 import { requireOwnedProject } from "@/server/modules/projects";
 import { PROCESSING_OUTPUTS } from "./complete";
 import { dispatchJobs } from "./dispatch";
+import { runpodConfigured } from "./runpod";
 
 const JOB_TYPES: Record<AssetKind, ProcessingJobType[]> = {
-  VIDEO: ["THUMBNAIL", "WAVEFORM"],
+  VIDEO: ["THUMBNAIL", "WAVEFORM", "PROXY"],
   AUDIO: ["WAVEFORM"],
   IMAGE: [],
 };
@@ -22,7 +23,15 @@ const ACTIVE: ProcessingJobStatus[] = ["QUEUED", "RUNNING"];
 export type AssetProcessing = "pending" | "done" | "failed";
 
 export function processingJobTypes(kind: AssetKind) {
-  return JOB_TYPES[kind];
+  return JOB_TYPES[kind].filter((type) => type !== "PROXY" || runpodConfigured());
+}
+
+function needsProcessing(asset: Asset, type: ProcessingJobType) {
+  if (type === "PROXY") {
+    return !asset.proxyHighKey && !asset.proxyMediumKey && !asset.proxyLowKey && !asset.durationMs;
+  }
+  const output = PROCESSING_OUTPUTS[type];
+  return Boolean(output && !asset[output.field]);
 }
 
 export async function queueAssetProcessing(
@@ -100,15 +109,13 @@ export async function reprocessProjectAsset(userId: string, projectId: string, a
   });
   if (!asset) throw notFound("Asset");
 
-  const missing = processingJobTypes(asset.kind).filter((type) => {
-    const output = PROCESSING_OUTPUTS[type];
-    return output && !asset[output.field];
-  });
+  const missing = processingJobTypes(asset.kind).filter((type) => needsProcessing(asset, type));
   await queueAssetProcessing(asset, missing);
   const processing = (await assetsProcessing([asset])).get(asset.id)!;
   return { id: asset.id, processing };
 }
 
 export { claimProcessingJobs } from "./claim";
+export { recordJobHeartbeat } from "./heartbeat";
 export { completeProcessingJob, processingOutputKey } from "./complete";
 export { sweepProcessingJobs } from "./sweep";

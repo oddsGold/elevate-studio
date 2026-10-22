@@ -4,9 +4,10 @@ import { prisma } from "@/server/db";
 import type { AssetKind, ProcessingJobType } from "@/server/generated/prisma/client";
 import { ApiError } from "@/server/http/errors";
 import { deleteProjectAsset } from "@/server/modules/assets";
-import { assetFileKeys } from "@/server/modules/assets/derived";
+import { assetFileKeys, PROXY_FILES } from "@/server/modules/assets/derived";
+import { toEditorAssetDTO } from "@/server/modules/assets/editor-dto";
 import { createProject } from "@/server/modules/projects";
-import { deleteObjects, headObject, presignPut } from "@/server/storage";
+import { assetDerivedKey, deleteObjects, headObject, presignPut } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
 import { MAX_JOB_ATTEMPTS } from "./complete";
 import { completeProcessingJob, processingOutputKey } from "./index";
@@ -107,7 +108,7 @@ describe("signature", () => {
 });
 
 describe("processingOutputKey", () => {
-  it("puts thumbnails and waveforms next to the original and has no key for proxies yet", () => {
+  it("puts thumbnails and waveforms next to the original and has no single key for proxies", () => {
     const asset = { id: "a1", projectId: "p1", ownerId: "u1" };
     expect(processingOutputKey(asset, "THUMBNAIL")).toBe("u/u1/p/p1/assets/a1/thumb.jpg");
     expect(processingOutputKey(asset, "WAVEFORM")).toBe("u/u1/p/p1/assets/a1/waveform.pek");
@@ -268,21 +269,105 @@ describe("completeProcessingJob", () => {
     expect(await sizes(user.id, project.id)).toEqual({ project: 0n, user: 0n });
   });
 
-  it("does not finish proxy jobs yet, but takes their failures", async () => {
-    const { job } = await createJob("PROXY");
+  describe("proxy jobs", () => {
+    const proxyKey = (
+      asset: { id: string; projectId: string; ownerId: string },
+      name: keyof typeof PROXY_FILES,
+    ) => assetDerivedKey(asset.ownerId, asset.projectId, asset.id, PROXY_FILES[name].name);
+    const media = { durationMs: 8000, width: 1080, height: 1920 };
 
-    expect(await failure(completeProcessingJob(job.id, { status: "succeeded" }))).toMatchObject({
-      status: 422,
-      code: "JOB_TYPE_UNSUPPORTED",
-    });
-    expect(await jobOf(job.id)).toMatchObject({ status: "QUEUED", finishedAt: null });
+    it("records the proxy levels, the audio copy and the video size", async () => {
+      const { user, project, asset, job } = await createJob("PROXY");
+      await putObject(proxyKey(asset, "medium"), 30);
+      await putObject(proxyKey(asset, "low"), 10);
+      await putObject(proxyKey(asset, "audio"), 5);
 
-    await prisma.processingJob.update({
-      where: { id: job.id },
-      data: { attempts: MAX_JOB_ATTEMPTS },
+      expect(
+        await completeProcessingJob(job.id, {
+          status: "succeeded",
+          media,
+          outputs: ["medium", "low", "audio"],
+        }),
+      ).toMatchObject({ status: "SUCCEEDED" });
+
+      const saved = await prisma.asset.findUniqueOrThrow({ where: { id: asset.id } });
+      expect(saved).toMatchObject({
+        proxyHighKey: null,
+        proxyMediumKey: proxyKey(asset, "medium"),
+        proxyLowKey: proxyKey(asset, "low"),
+        audioProxyKey: proxyKey(asset, "audio"),
+        durationMs: 8000,
+        width: 1080,
+        height: 1920,
+        derivedSizeBytes: 45n,
+      });
+      expect(await sizes(user.id, project.id)).toEqual({ project: 45n, user: 45n });
+      expect(toEditorAssetDTO(saved)).toMatchObject({
+        proxyR2Key: proxyKey(asset, "medium"),
+        proxyHighR2Key: null,
+        proxyMediumR2Key: proxyKey(asset, "medium"),
+        proxyLowR2Key: proxyKey(asset, "low"),
+        audioProxyR2Key: proxyKey(asset, "audio"),
+        durationMs: 8000,
+        width: 1080,
+        height: 1920,
+      });
     });
-    expect(await completeProcessingJob(job.id, { status: "failed", error: "x" })).toMatchObject({
-      status: "FAILED",
+
+    it("keeps the job running when a reported level is not in storage", async () => {
+      const { asset, job } = await createJob("PROXY");
+      await putObject(proxyKey(asset, "low"), 10);
+
+      expect(
+        await failure(
+          completeProcessingJob(job.id, { status: "succeeded", media, outputs: ["high", "low"] }),
+        ),
+      ).toMatchObject({ status: 422, code: "OUTPUT_MISSING", output: "high" });
+      expect(
+        await failure(completeProcessingJob(job.id, { status: "succeeded", outputs: ["audio"] })),
+      ).toMatchObject({ status: 422, code: "OUTPUT_MISSING" });
+      expect(await jobOf(job.id)).toMatchObject({ status: "QUEUED" });
+    });
+
+    it("records the length of a long file and leaves the proxies for later", async () => {
+      const { asset, job } = await createJob("PROXY");
+      const long = { durationMs: 3_600_000, width: 3840, height: 2160 };
+
+      expect(
+        await completeProcessingJob(job.id, {
+          status: "deferred",
+          reason: "LONG_FILE",
+          media: long,
+        }),
+      ).toMatchObject({ status: "DEFERRED" });
+      expect(await prisma.asset.findUniqueOrThrow({ where: { id: asset.id } })).toMatchObject({
+        ...long,
+        proxyHighKey: null,
+        derivedSizeBytes: 0n,
+      });
+      expect(await jobOf(job.id)).toMatchObject({
+        status: "DEFERRED",
+        finishedAt: expect.any(Date),
+      });
+    });
+
+    it("refuses a deferred result for other jobs and takes proxy failures", async () => {
+      const { job: thumb } = await createJob("THUMBNAIL");
+      const { job } = await createJob("PROXY");
+
+      expect(
+        await failure(
+          completeProcessingJob(thumb.id, { status: "deferred", reason: "LONG_FILE", media }),
+        ),
+      ).toMatchObject({ status: 422, code: "JOB_TYPE_UNSUPPORTED" });
+
+      await prisma.processingJob.update({
+        where: { id: job.id },
+        data: { attempts: MAX_JOB_ATTEMPTS },
+      });
+      expect(await completeProcessingJob(job.id, { status: "failed", error: "x" })).toMatchObject({
+        status: "FAILED",
+      });
     });
   });
 
@@ -298,6 +383,9 @@ describe("completeProcessingJob", () => {
       { status: "failed" },
       { status: "failed", error: "" },
       { status: "failed", error: "x".repeat(2001) },
+      { status: "deferred", reason: "LONG_FILE" },
+      { status: "succeeded", outputs: ["huge"] },
+      { status: "succeeded", media: { durationMs: -1 } },
     ]) {
       await expect(completeProcessingJob(job.id, body)).rejects.toBeInstanceOf(ZodError);
     }
@@ -310,7 +398,10 @@ describe("deleting a file", () => {
     const { user, project, asset } = await createJob("THUMBNAIL");
     const thumb = processingOutputKey(asset, "THUMBNAIL")!;
     const waveform = processingOutputKey(asset, "WAVEFORM")!;
-    expect(assetFileKeys(asset)).toEqual(expect.arrayContaining([thumb, waveform]));
+    const proxies = Object.values(PROXY_FILES).map(({ name }) =>
+      assetDerivedKey(asset.ownerId, asset.projectId, asset.id, name),
+    );
+    expect(assetFileKeys(asset)).toEqual(expect.arrayContaining([thumb, waveform, ...proxies]));
     await putObject(thumb, 10);
     await putObject(waveform, 10);
 

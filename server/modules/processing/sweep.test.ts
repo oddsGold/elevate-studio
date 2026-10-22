@@ -1,14 +1,15 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
-import type { ProcessingJobStatus } from "@/server/generated/prisma/client";
+import type { ProcessingJobStatus, ProcessingJobType } from "@/server/generated/prisma/client";
 import { createProject } from "@/server/modules/projects";
 import { createUser, resetDatabase } from "@/test/db";
 import { MAX_JOB_ATTEMPTS } from "./complete";
+import { RUNPOD_API_URL } from "./runpod";
 import {
   QUEUED_LIMIT_MS,
   REDISPATCH_AFTER_MS,
-  RUNNING_LIMIT_MS,
+  SILENCE_LIMIT_MS,
   SWEEP_BATCH,
   sweepProcessingJobs,
 } from "./sweep";
@@ -20,6 +21,8 @@ const MINUTE = 60_000;
 
 let sent: { assetId: string; jobIds: string[] }[];
 let workerDown: boolean;
+let runpodCalls: { method: string; path: string; body?: unknown }[];
+let runpodStatus: Record<string, string>;
 
 async function createAsset(deletedAt: Date | null = null) {
   const user = await createUser();
@@ -43,11 +46,14 @@ async function createAsset(deletedAt: Date | null = null) {
 async function createJob(
   asset: { id: string; projectId: string; ownerId: string },
   data: {
+    type?: ProcessingJobType;
     status?: ProcessingJobStatus;
     createdAt?: Date;
     dispatchedAt?: Date;
     startedAt?: Date;
+    heartbeatAt?: Date;
     attempts?: number;
+    runpodJobId?: string;
   },
 ) {
   return prisma.processingJob.create({
@@ -70,7 +76,25 @@ beforeEach(async () => {
   await resetDatabase();
   sent = [];
   workerDown = false;
-  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+  runpodCalls = [];
+  runpodStatus = {};
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (url.startsWith(RUNPOD_API_URL)) {
+      const path = url.slice(`${RUNPOD_API_URL}/endpoint-1`.length);
+      runpodCalls.push({
+        method: init.method!,
+        path,
+        ...(init.body ? { body: JSON.parse(init.body as string) } : {}),
+      });
+      if (path === "/run") return Response.json({ id: "rp-new", status: "IN_QUEUE" });
+      const id = path.split("/").pop()!;
+      if (path.startsWith("/status/")) {
+        return runpodStatus[id]
+          ? Response.json({ id, status: runpodStatus[id] })
+          : Response.json({ error: "not found" }, { status: 404 });
+      }
+      return Response.json({ id, status: "CANCELLED" });
+    }
     if (workerDown) throw new Error("connect ECONNREFUSED");
     sent.push(JSON.parse(init.body as string));
     return Response.json({ started: true }, { status: 202 });
@@ -80,6 +104,8 @@ beforeEach(async () => {
 afterEach(() => {
   env.PROCESSING_HMAC_SECRET = undefined;
   env.MEDIA_WORKER_URL = undefined;
+  env.RUNPOD_API_KEY = undefined;
+  env.RUNPOD_ENDPOINT_ID = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -101,6 +127,7 @@ describe("sweepProcessingJobs", () => {
       retried: 0,
       resent: 1,
       unsent: 0,
+      queuedInRunpod: 0,
     });
     expect(sent).toEqual([{ assetId: asset.id, jobIds: [stale.id] }]);
     expect((await reload(stale.id)).dispatchedAt).toEqual(NOW);
@@ -182,8 +209,8 @@ describe("sweepProcessingJobs", () => {
     const asset = await createAsset();
     const stuck = await createJob(asset, {
       status: "RUNNING",
-      startedAt: ago(RUNNING_LIMIT_MS + MINUTE),
-      dispatchedAt: ago(RUNNING_LIMIT_MS + 2 * MINUTE),
+      startedAt: ago(SILENCE_LIMIT_MS + MINUTE),
+      dispatchedAt: ago(SILENCE_LIMIT_MS + 2 * MINUTE),
       attempts: 1,
     });
 
@@ -197,16 +224,34 @@ describe("sweepProcessingJobs", () => {
     expect(sent).toEqual([{ assetId: asset.id, jobIds: [stuck.id] }]);
   });
 
-  it("fails a job that has been running longer than the worker allows", async () => {
+  it("keeps a running job while the worker says it is alive", async () => {
+    const asset = await createAsset();
+    const alive = await createJob(asset, {
+      status: "RUNNING",
+      startedAt: ago(3 * 3600_000),
+      heartbeatAt: ago(SILENCE_LIMIT_MS - MINUTE),
+    });
+    const silent = await createJob(asset, {
+      status: "RUNNING",
+      startedAt: ago(3 * 3600_000),
+      heartbeatAt: ago(SILENCE_LIMIT_MS + MINUTE),
+    });
+
+    expect(await sweepProcessingJobs(NOW)).toMatchObject({ retried: 1 });
+    expect((await reload(alive.id)).status).toBe("RUNNING");
+    expect((await reload(silent.id)).status).toBe("QUEUED");
+  });
+
+  it("fails a job whose worker went silent too many times", async () => {
     const asset = await createAsset();
     const stuck = await createJob(asset, {
       status: "RUNNING",
-      startedAt: ago(RUNNING_LIMIT_MS + MINUTE),
+      startedAt: ago(SILENCE_LIMIT_MS + MINUTE),
       attempts: MAX_JOB_ATTEMPTS,
     });
     const busy = await createJob(asset, {
       status: "RUNNING",
-      startedAt: ago(RUNNING_LIMIT_MS - MINUTE),
+      startedAt: ago(SILENCE_LIMIT_MS - MINUTE),
     });
 
     expect(await sweepProcessingJobs(NOW)).toMatchObject({ failed: 1 });
@@ -232,7 +277,7 @@ describe("sweepProcessingJobs", () => {
     const job = await createJob(asset, {
       status: "SUCCEEDED",
       createdAt: ago(QUEUED_LIMIT_MS + MINUTE),
-      startedAt: ago(RUNNING_LIMIT_MS + MINUTE),
+      startedAt: ago(SILENCE_LIMIT_MS + MINUTE),
     });
 
     expect(await sweepProcessingJobs(NOW)).toMatchObject({
@@ -242,6 +287,105 @@ describe("sweepProcessingJobs", () => {
       resent: 0,
     });
     expect((await reload(job.id)).status).toBe("SUCCEEDED");
+  });
+
+  describe("with Runpod", () => {
+    beforeEach(() => {
+      env.MEDIA_WORKER_URL = undefined;
+      env.RUNPOD_API_KEY = "runpod-key";
+      env.RUNPOD_ENDPOINT_ID = "endpoint-1";
+    });
+
+    const proxyJob = (
+      asset: { id: string; projectId: string; ownerId: string },
+      data: Parameters<typeof createJob>[1] = {},
+    ) => createJob(asset, { type: "PROXY", ...data });
+
+    it("does not send a proxy job again while Runpod still holds it", async () => {
+      const asset = await createAsset();
+      const job = await proxyJob(asset, {
+        dispatchedAt: ago(REDISPATCH_AFTER_MS + MINUTE),
+        runpodJobId: "rp-1",
+      });
+      runpodStatus["rp-1"] = "IN_QUEUE";
+
+      expect(await sweepProcessingJobs(NOW)).toMatchObject({
+        resent: 0,
+        unsent: 0,
+        queuedInRunpod: 1,
+      });
+      expect(runpodCalls).toEqual([{ method: "GET", path: "/status/rp-1" }]);
+      expect(await reload(job.id)).toMatchObject({ runpodJobId: "rp-1", dispatchedAt: NOW });
+    });
+
+    it("sends a proxy job again once Runpod has lost it", async () => {
+      const asset = await createAsset();
+      const lost = await proxyJob(asset, {
+        dispatchedAt: ago(REDISPATCH_AFTER_MS + MINUTE),
+        runpodJobId: "rp-1",
+      });
+      const failed = await proxyJob(asset, {
+        dispatchedAt: ago(REDISPATCH_AFTER_MS + MINUTE),
+        runpodJobId: "rp-2",
+      });
+      runpodStatus["rp-2"] = "FAILED";
+
+      expect(await sweepProcessingJobs(NOW)).toMatchObject({ resent: 2, queuedInRunpod: 0 });
+      const runs = runpodCalls.filter((call) => call.path === "/run");
+      expect(runs.map((call) => call.body)).toEqual(
+        expect.arrayContaining([
+          { input: { jobIds: [lost.id] } },
+          { input: { jobIds: [failed.id] } },
+        ]),
+      );
+      expect((await reload(lost.id)).runpodJobId).toBe("rp-new");
+      expect(sent).toEqual([]);
+    });
+
+    it("keeps waiting when Runpod can't tell the job status", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const asset = await createAsset();
+      await proxyJob(asset, {
+        dispatchedAt: ago(REDISPATCH_AFTER_MS + MINUTE),
+        runpodJobId: "rp-1",
+      });
+      vi.stubGlobal("fetch", async () => new Response("busy", { status: 503 }));
+
+      expect(await sweepProcessingJobs(NOW)).toMatchObject({ resent: 0, queuedInRunpod: 1 });
+    });
+
+    it("stops a silent proxy job in Runpod and sends it again", async () => {
+      const asset = await createAsset();
+      const job = await proxyJob(asset, {
+        status: "RUNNING",
+        startedAt: ago(SILENCE_LIMIT_MS + 2 * MINUTE),
+        heartbeatAt: ago(SILENCE_LIMIT_MS + MINUTE),
+        dispatchedAt: ago(SILENCE_LIMIT_MS + 3 * MINUTE),
+        runpodJobId: "rp-1",
+        attempts: 1,
+      });
+
+      expect(await sweepProcessingJobs(NOW)).toMatchObject({ retried: 1, resent: 1 });
+      expect(runpodCalls.map(({ method, path }) => `${method} ${path}`)).toEqual([
+        "POST /cancel/rp-1",
+        "POST /run",
+      ]);
+      expect(await reload(job.id)).toMatchObject({ status: "QUEUED", runpodJobId: "rp-new" });
+    });
+
+    it("stops Runpod jobs of deleted files", async () => {
+      const asset = await createAsset(ago(MINUTE));
+      const running = await proxyJob(asset, {
+        status: "RUNNING",
+        startedAt: ago(MINUTE),
+        heartbeatAt: ago(MINUTE),
+        runpodJobId: "rp-1",
+      });
+
+      expect(await sweepProcessingJobs(NOW)).toMatchObject({ cancelled: 1 });
+      expect(runpodCalls).toEqual([{ method: "POST", path: "/cancel/rp-1" }]);
+      expect((await reload(running.id)).status).toBe("CANCELLED");
+    });
   });
 
   it("does nothing while the worker is not set up", async () => {

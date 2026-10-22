@@ -236,10 +236,16 @@ model Asset {
   sizeBytes        BigInt
   sourceKey        String
   proxyKey         String?
+  proxyHighKey     String?
+  proxyMediumKey   String?
+  proxyLowKey      String?
   audioProxyKey    String?
   thumbKey         String?
   waveformKey      String?
   derivedSizeBytes BigInt          @default(0)
+  durationMs       Int?
+  width            Int?
+  height           Int?
   status           AssetStatus     @default(UPLOADING)
   tags             String[]        @default([])
   deletedAt        DateTime?
@@ -291,6 +297,7 @@ enum ProcessingJobStatus {
   QUEUED
   RUNNING
   SUCCEEDED
+  DEFERRED
   FAILED
   CANCELLED
 }
@@ -306,9 +313,12 @@ model ProcessingJob {
   type         ProcessingJobType
   status       ProcessingJobStatus @default(QUEUED)
   attempts     Int                 @default(0)
+  full         Boolean             @default(false)
   error        String?
+  runpodJobId  String?
   dispatchedAt DateTime            @default(now())
   startedAt    DateTime?
+  heartbeatAt  DateTime?
   finishedAt   DateTime?
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
