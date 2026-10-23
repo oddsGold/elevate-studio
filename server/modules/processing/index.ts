@@ -6,13 +6,15 @@ import type {
   ProcessingJobStatus,
   ProcessingJobType,
 } from "@/server/generated/prisma/client";
-import { notFound } from "@/server/http/errors";
+import { badRequest, conflict, notFound } from "@/server/http/errors";
 import { requireOwnedProject } from "@/server/modules/projects";
+import { proxyRequestSchema } from "@/shared/schemas/processing";
 import { PROCESSING_OUTPUTS } from "./complete";
 import { dispatchJobs } from "./dispatch";
+import { runpodConfigured } from "./runpod";
 
 const JOB_TYPES: Record<AssetKind, ProcessingJobType[]> = {
-  VIDEO: ["THUMBNAIL", "WAVEFORM"],
+  VIDEO: ["THUMBNAIL", "WAVEFORM", "PROXY"],
   AUDIO: ["WAVEFORM"],
   IMAGE: [],
 };
@@ -22,7 +24,16 @@ const ACTIVE: ProcessingJobStatus[] = ["QUEUED", "RUNNING"];
 export type AssetProcessing = "pending" | "done" | "failed";
 
 export function processingJobTypes(kind: AssetKind) {
-  return JOB_TYPES[kind];
+  return JOB_TYPES[kind].filter((type) => type !== "PROXY" || runpodConfigured());
+}
+
+const hasProxies = (asset: Asset) =>
+  Boolean(asset.proxyHighKey || asset.proxyMediumKey || asset.proxyLowKey);
+
+function needsProcessing(asset: Asset, type: ProcessingJobType) {
+  if (type === "PROXY") return !hasProxies(asset) && !asset.durationMs;
+  const output = PROCESSING_OUTPUTS[type];
+  return Boolean(output && !asset[output.field]);
 }
 
 export async function queueAssetProcessing(
@@ -33,6 +44,7 @@ export async function queueAssetProcessing(
     kind: AssetKind;
   },
   types = processingJobTypes(asset.kind),
+  { full = false }: { full?: boolean } = {},
 ) {
   if (types.length === 0) return [];
 
@@ -43,8 +55,19 @@ export async function queueAssetProcessing(
       select: { type: true },
     });
     const missing = types.filter((type) => !active.some((job) => job.type === type));
+    if (full && types.includes("PROXY")) {
+      await tx.processingJob.updateMany({
+        where: { assetId: asset.id, type: "PROXY", status: "QUEUED" },
+        data: { full: true },
+      });
+    }
     const waiting = await tx.processingJob.updateManyAndReturn({
-      where: { assetId: asset.id, type: { in: types }, status: "QUEUED" },
+      where: {
+        assetId: asset.id,
+        type: { in: types },
+        status: "QUEUED",
+        NOT: { type: "PROXY", runpodJobId: { not: null } },
+      },
       data: { dispatchedAt: new Date() },
       select: { id: true, assetId: true, type: true },
     });
@@ -54,6 +77,7 @@ export async function queueAssetProcessing(
         projectId: asset.projectId,
         userId: asset.ownerId,
         type,
+        full: full && type === "PROXY",
       })),
       select: { id: true, assetId: true, type: true },
     });
@@ -100,15 +124,37 @@ export async function reprocessProjectAsset(userId: string, projectId: string, a
   });
   if (!asset) throw notFound("Asset");
 
-  const missing = processingJobTypes(asset.kind).filter((type) => {
-    const output = PROCESSING_OUTPUTS[type];
-    return output && !asset[output.field];
-  });
+  const missing = processingJobTypes(asset.kind).filter((type) => needsProcessing(asset, type));
   await queueAssetProcessing(asset, missing);
   const processing = (await assetsProcessing([asset])).get(asset.id)!;
   return { id: asset.id, processing };
 }
 
+export async function requestProjectAssetProxies(
+  userId: string,
+  projectId: string,
+  assetId: string,
+  input: unknown,
+) {
+  proxyRequestSchema.parse(input);
+  const project = await requireOwnedProject(userId, projectId);
+  const asset = await prisma.asset.findFirst({
+    where: { id: assetId, projectId: project.id, deletedAt: null, status: "READY" },
+  });
+  if (!asset) throw notFound("Asset");
+  if (asset.kind !== "VIDEO") {
+    throw badRequest("Only video files have proxies", { code: "NOT_A_VIDEO" });
+  }
+  if (!runpodConfigured()) {
+    throw conflict("Proxies are not made on the server", { code: "SERVER_PROXIES_OFF" });
+  }
+
+  if (!hasProxies(asset)) await queueAssetProcessing(asset, ["PROXY"], { full: true });
+  const processing = (await assetsProcessing([asset])).get(asset.id)!;
+  return { id: asset.id, processing };
+}
+
 export { claimProcessingJobs } from "./claim";
+export { recordJobHeartbeat } from "./heartbeat";
 export { completeProcessingJob, processingOutputKey } from "./complete";
 export { sweepProcessingJobs } from "./sweep";

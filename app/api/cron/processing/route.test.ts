@@ -26,6 +26,7 @@ beforeEach(() => {
     retried: 0,
     resent: 2,
     unsent: 0,
+    queuedInRunpod: 0,
   });
 });
 
@@ -45,6 +46,7 @@ describe("GET /api/cron/processing", () => {
       retried: 0,
       resent: 2,
       unsent: 0,
+      queuedInRunpod: 0,
     });
     expect(swept).toHaveBeenCalledOnce();
   });

@@ -81,6 +81,9 @@ describe("listProjectAssets", () => {
       height: null,
       sourceFps: null,
       proxyR2Key: null,
+      proxyHighR2Key: null,
+      proxyMediumR2Key: null,
+      proxyLowR2Key: null,
       microProxyR2Key: null,
       audioProxyR2Key: null,
       thumbR2Key: null,
@@ -98,6 +101,28 @@ describe("listProjectAssets", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("public, max-age=3600");
     expect(new Uint8Array(await response.arrayBuffer())).toEqual(clip.bytes);
+  });
+
+  it("links every proxy level and plays the best one by default", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Promo");
+    const clip = await upload(user.id, project.id, "Clip.mp4", "video/mp4");
+    await prisma.asset.update({
+      where: { id: clip.assetId },
+      data: { proxyMediumKey: "proxy-medium.mp4", proxyLowKey: "proxy-low.mp4" },
+    });
+
+    const [asset] = await listProjectAssets(user.id, project.id);
+
+    expect(asset).toMatchObject({
+      proxyR2Key: "proxy-medium.mp4",
+      proxyMediumR2Key: "proxy-medium.mp4",
+      proxyLowR2Key: "proxy-low.mp4",
+      proxyUrl: expect.stringContaining("proxy-medium.mp4"),
+      proxyMediumUrl: expect.stringContaining("proxy-medium.mp4"),
+      proxyLowUrl: expect.stringContaining("proxy-low.mp4"),
+    });
+    expect(asset).not.toHaveProperty("proxyHighUrl");
   });
 
   it("leaves out files that are not ready or were deleted", async () => {

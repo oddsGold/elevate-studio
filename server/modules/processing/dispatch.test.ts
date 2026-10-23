@@ -1,6 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { prisma } from "@/server/db";
 import { env } from "@/server/env";
+import { createProject } from "@/server/modules/projects";
+import { createUser, resetDatabase } from "@/test/db";
 import { dispatchJobs, mediaWorkerConfigured } from "./dispatch";
+import { RUNPOD_API_URL } from "./runpod";
 import { SIGNATURE_HEADER, TIMESTAMP_HEADER, verifyProcessingRequest } from "./signature";
 
 const SECRET = "processing-secret-for-tests-0123456789";
@@ -30,8 +34,14 @@ beforeEach(() => {
 afterEach(() => {
   env.PROCESSING_HMAC_SECRET = undefined;
   env.MEDIA_WORKER_URL = undefined;
+  env.RUNPOD_API_KEY = undefined;
+  env.RUNPOD_ENDPOINT_ID = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+afterAll(async () => {
+  await prisma.$disconnect();
 });
 
 describe("dispatchJobs", () => {
@@ -84,5 +94,91 @@ describe("dispatchJobs", () => {
     expect(mediaWorkerConfigured()).toBe(false);
     expect(await dispatchJobs([job("j1")])).toEqual([]);
     expect(calls).toEqual([]);
+  });
+
+  describe("proxy jobs", () => {
+    let runpod: { url: string; headers: Record<string, string>; body: string }[];
+
+    async function createProxyJob() {
+      const user = await createUser();
+      const project = await createProject(user.id, "Promo");
+      const asset = await prisma.asset.create({
+        data: {
+          projectId: project.id,
+          ownerId: user.id,
+          uploadedById: user.id,
+          kind: "VIDEO",
+          originalName: "Clip.mp4",
+          mimeType: "video/mp4",
+          sizeBytes: 1n,
+          sourceKey: "unused",
+          status: "READY",
+        },
+      });
+      return prisma.processingJob.create({
+        data: { assetId: asset.id, projectId: project.id, userId: user.id, type: "PROXY" },
+      });
+    }
+
+    beforeEach(async () => {
+      await resetDatabase();
+      env.RUNPOD_API_KEY = "runpod-key";
+      env.RUNPOD_ENDPOINT_ID = "endpoint-1";
+      runpod = [];
+      const worker = fetch;
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        if (!url.startsWith(RUNPOD_API_URL)) return worker(url, init);
+        runpod.push({
+          url,
+          headers: init.headers as Record<string, string>,
+          body: init.body as string,
+        });
+        return Response.json({ id: `rp-${runpod.length}`, status: "IN_QUEUE" });
+      });
+    });
+
+    it("sends proxy jobs to Runpod one by one and the rest to the worker", async () => {
+      const first = await createProxyJob();
+      const second = await createProxyJob();
+
+      const sent = await dispatchJobs([
+        { id: first.id, assetId: first.assetId, type: "PROXY" },
+        { id: second.id, assetId: second.assetId, type: "PROXY" },
+        job("j1"),
+      ]);
+
+      expect(sent.sort()).toEqual([first.id, second.id, "j1"].sort());
+      expect(runpod.map((call) => [call.url, JSON.parse(call.body)])).toEqual(
+        expect.arrayContaining([
+          [`${RUNPOD_API_URL}/endpoint-1/run`, { input: { jobIds: [first.id] } }],
+          [`${RUNPOD_API_URL}/endpoint-1/run`, { input: { jobIds: [second.id] } }],
+        ]),
+      );
+      expect(runpod[0].headers.authorization).toBe("Bearer runpod-key");
+      expect(calls.map((call) => call.body)).toEqual(['{"assetId":"a1","jobIds":["j1"]}']);
+      const saved = await prisma.processingJob.findMany({ select: { runpodJobId: true } });
+      expect(saved.map((row) => row.runpodJobId).sort()).toEqual(["rp-1", "rp-2"]);
+    });
+
+    it("leaves a proxy job waiting when Runpod refuses it", async () => {
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      const job = await createProxyJob();
+      vi.stubGlobal("fetch", async () => Response.json({ error: "nope" }, { status: 401 }));
+
+      expect(await dispatchJobs([{ id: job.id, assetId: job.assetId, type: "PROXY" }])).toEqual([]);
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(
+        (await prisma.processingJob.findUniqueOrThrow({ where: { id: job.id } })).runpodJobId,
+      ).toBeNull();
+    });
+
+    it("does not send proxy jobs while Runpod is not set up", async () => {
+      env.RUNPOD_API_KEY = undefined;
+      env.RUNPOD_ENDPOINT_ID = undefined;
+      const job = await createProxyJob();
+
+      expect(await dispatchJobs([{ id: job.id, assetId: job.assetId, type: "PROXY" }])).toEqual([]);
+      expect(runpod).toEqual([]);
+    });
   });
 });

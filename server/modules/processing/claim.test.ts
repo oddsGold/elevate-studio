@@ -93,6 +93,7 @@ describe("claimProcessingJobs", () => {
     }
 
     const [job] = claim.jobs;
+    if (!("upload" in job)) throw new Error("Expected one upload link");
     const key = processingOutputKey(asset, "THUMBNAIL")!;
     written.push(key);
     const upload = await fetch(job.upload.url, {
@@ -110,7 +111,7 @@ describe("claimProcessingJobs", () => {
     });
   });
 
-  it("counts every attempt and skips finished jobs and proxies", async () => {
+  it("counts every attempt and skips finished jobs", async () => {
     const { asset } = await createAsset();
     const thumb = await createJob(asset, "THUMBNAIL");
     const waveform = await createJob(asset, "WAVEFORM");
@@ -120,10 +121,47 @@ describe("claimProcessingJobs", () => {
     await claimProcessingJobs({ jobIds: [thumb.id] });
     const again = await claimProcessingJobs({ jobIds: [thumb.id, waveform.id, proxy.id] });
 
-    expect(again.jobs.map((job) => job.id)).toEqual([thumb.id]);
+    expect(again.jobs.map((job) => job.id)).toEqual([thumb.id, proxy.id]);
     expect(await jobOf(thumb.id)).toMatchObject({ status: "RUNNING", attempts: 2 });
     expect(await jobOf(waveform.id)).toMatchObject({ status: "FAILED", attempts: 0 });
-    expect(await jobOf(proxy.id)).toMatchObject({ status: "QUEUED", attempts: 0 });
+    expect(await jobOf(proxy.id)).toMatchObject({ status: "RUNNING", attempts: 1 });
+  });
+
+  it("gives a proxy job a link for every proxy level and the audio copy", async () => {
+    const { asset } = await createAsset();
+    const proxy = await prisma.processingJob.create({
+      data: {
+        assetId: asset.id,
+        projectId: asset.projectId,
+        userId: asset.ownerId,
+        type: "PROXY",
+        full: true,
+      },
+    });
+
+    const claim = await claimProcessingJobs({ jobIds: [proxy.id] });
+
+    expect(claim.jobs).toEqual([
+      {
+        id: proxy.id,
+        type: "PROXY",
+        full: true,
+        uploads: {
+          high: { url: expect.any(String), contentType: "video/mp4" },
+          medium: { url: expect.any(String), contentType: "video/mp4" },
+          low: { url: expect.any(String), contentType: "video/mp4" },
+          audio: { url: expect.any(String), contentType: "audio/mp4" },
+        },
+      },
+    ]);
+    const [job] = claim.jobs;
+    if (!("uploads" in job)) throw new Error("Expected proxy upload links");
+    expect(new URL(job.uploads.high.url).pathname).toContain(`/assets/${asset.id}/proxy-high.mp4`);
+    expect(new URL(job.uploads.audio.url).pathname).toContain(`/assets/${asset.id}/audio.m4a`);
+    expect(await jobOf(proxy.id)).toMatchObject({
+      status: "RUNNING",
+      heartbeatAt: expect.any(Date),
+    });
   });
 
   it("has nothing to do when every job is finished", async () => {

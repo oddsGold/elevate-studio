@@ -112,6 +112,7 @@ _Схема бази даних — окремо, у [`database.md`](./database.
 | Файли проєкту | `GET …/:id/assets`, `DELETE …/assets/:assetId`, `PATCH …/assets/:assetId/meta` (§4.3) | ✅ так |
 | Похідні з браузера | `POST …/assets/:assetId/derived/{presign,complete}` (§4.4) | ✅ так |
 | Статус обробки | поле `processing` у `GET …/:id/assets`, `POST …/assets/:assetId/process` (§5.4) | так |
+| Повні проксі довгого файлу | `POST …/assets/:assetId/proxies` (§5.5) | ✅ так |
 | Сесія редагування | `POST/DELETE …/:id/session` | так, лише попередження (`database.md` §4 `EditSession`) |
 | Шрифти | `GET /api/editor/fonts` | імовірно |
 | AI-чат | `POST /api/ai/chat/turn`, `POST /api/ai/chat/tool-result`, `GET /api/ai/runs/:id` (§6.3) | так |
@@ -174,9 +175,9 @@ R2 потребує CORS-правила для домену платформи: 
 
 ### 4.3 Читання файлів
 
-`GET …/:id/assets` → `{ assets: [...] }` у форматі S1: `id`, `projectId`, `ownerId`, `filename`, `mimeType`, `fileSize`, `r2Key`, `kind` (`video` / `audio` / `image`), `durationMs` / `width` / `height` / `sourceFps` (поки `null`, з'являться з probe, §5), `proxyR2Key`, `audioProxyR2Key`, `thumbR2Key`, `waveformR2Key`, `microProxyR2Key` (завжди `null` — micro-proxy робив лише Mac), `tags`, `createdAt`, `processing` (`pending` / `done` / `failed`, §5.4; поля немає в S1). Лише файли `READY`, не видалені, у порядку завантаження.
+`GET …/:id/assets` → `{ assets: [...] }` у форматі S1: `id`, `projectId`, `ownerId`, `filename`, `mimeType`, `fileSize`, `r2Key`, `kind` (`video` / `audio` / `image`), `durationMs` / `width` / `height` (заповнює задача проксі, §5.5; розміри — з урахуванням повороту), `sourceFps` (поки `null`), `proxyR2Key` (найкращий наявний рівень серверних проксі, інакше браузерний `proxy.mp4`), `proxyHighR2Key` / `proxyMediumR2Key` / `proxyLowR2Key` (рівні серверних проксі, пропущений рівень — `null`; полів немає в S1), `audioProxyR2Key`, `thumbR2Key`, `waveformR2Key`, `microProxyR2Key` (завжди `null` — micro-proxy робив лише Mac), `tags`, `createdAt`, `processing` (`pending` / `done` / `failed`, §5.4; поля немає в S1). Лише файли `READY`, не видалені, у порядку завантаження.
 
-До кожного файлу — **підписані GET-посилання** з `Cache-Control: public, max-age=3600`. Посилання підписуються на початок поточного 30-хвилинного вікна й діють 1,5 год, тож у межах вікна посилання на той самий файл не змінюється (редактор не перезапускає відео під час опитування, працює кеш браузера), а після отримання діє ще щонайменше 1 год: `sourceUrl` завжди, `proxyUrl`, `audioProxyUrl`, `thumbUrl`, `waveformUrl` — лише коли такий файл є (як у S1). Редактор уже вміє їх оновлювати. Публічного бакета немає.
+До кожного файлу — **підписані GET-посилання** з `Cache-Control: public, max-age=3600`. Посилання підписуються на початок поточного 30-хвилинного вікна й діють 1,5 год, тож у межах вікна посилання на той самий файл не змінюється (редактор не перезапускає відео під час опитування, працює кеш браузера), а після отримання діє ще щонайменше 1 год: `sourceUrl` завжди, `proxyUrl`, `proxyHighUrl`, `proxyMediumUrl`, `proxyLowUrl`, `audioProxyUrl`, `thumbUrl`, `waveformUrl` — лише коли такий файл є (як у S1). Редактор уже вміє їх оновлювати. Публічного бакета немає.
 
 - `DELETE …/assets/:assetId` → `{ ok: true }`: видаляє з R2 оригінал і всі похідні, ставить `Asset.deletedAt`, звільняє в квоті розмір оригіналу й похідних.
 - `PATCH …/assets/:assetId/meta { tags }` → `{ asset: { id, tags } }`: повна заміна тегів; чистка як у S1 (обрізання пробілів, без порожніх і довших за 64 символи, без повторів без урахування регістру, максимум 100). Відмінність від S1: `tags` не список → 400 (S1 стирав усі теги).
@@ -194,6 +195,8 @@ R2 потребує CORS-правила для домену платформи: 
 
 `thumb` і `waveform` браузер не робить — їх зробить контейнер (§5).
 
+**Коли проксі робить сервер** (налаштовано Runpod, §5.5), обидва маршрути відповідають 409 `PROXIES_ON_SERVER` і нічого не записують — і для `proxy`, і для `audio` (погоджено із замовником, 2026-10-21). Редактор у режимі `platform` у цьому разі сам проксі не кодує (окремий PR у Metal). Без Runpod (локальна розробка) маршрути працюють як раніше.
+
 ### 4.5 Шрифти користувача
 
 🔶 Ідея замовника (2026-10-06, ще вирішує): шрифти прив'язані до **користувача**, а не до проєкту, окремі файли в R2, до **50 шрифтів**. Окрема задача, у завантаження файлів проєкту не входить.
@@ -207,7 +210,7 @@ R2 потребує CORS-правила для домену платформи: 
 | `probe` | ffprobe | після upload | тривалість, fps, розмір, кодеки → БД |
 | `thumbnail` | ffmpeg | після probe | `thumb.jpg` — стрічка 24 кадри в ряд, висота 360 px, ширина стрічки не більше 16 384 px → R2 |
 | `waveform` | ffmpeg | після probe (є аудіо) | `waveform.pek` (бінарний масив піків) → R2 |
-| `proxy` | ffmpeg | після probe, якщо браузер не зробив проксі сам | `proxy.mp4`, `audioProxy` → R2 |
+| `proxy` | ffmpeg на Runpod (§5.5) | одразу після upload відео; для довгого файлу — на запит редактора | `proxy-high/medium/low.mp4`, `audio.m4a`, тривалість і розміри → R2 / БД |
 | `scenes` | ffmpeg `scdet` | після upload або на запит | список склейок → БД/R2 |
 | `loudness` | ffmpeg `volumedetect` | на запит (`audio:peakDbfs`) | значення → БД |
 | `transcribe` | ffmpeg (витяг аудіо) + Whisper API | після upload або на запит | транскрипт → R2, списання usage |
@@ -231,7 +234,8 @@ upload complete (Vercel)
 
 Vercel Cron щохвилини → GET /api/cron/processing (прибиральник)
   → QUEUED, надіслана > 2 хв тому → POST на Worker /jobs ще раз
-  → RUNNING > 35 хв → у чергу ще раз (до 3 спроб), далі failed
+      (PROXY, яку ще тримає Runpod, — не чіпаємо)
+  → RUNNING, «я живий» мовчить > 5 хв → у чергу ще раз (до 3 спроб), далі failed
   → QUEUED > 2 год без запуску → failed
 ```
 
@@ -243,8 +247,8 @@ Vercel Cron щохвилини → GET /api/cron/processing (прибираль�
 **Отримання задачі** — `POST /api/internal/jobs/claim`, викликає контейнер на старті (той самий підпис, що й `complete`, нижче):
 
 - Тіло: `{ "jobIds": ["…"] }` — 1–10 задач **одного файлу** (один запуск контейнера обробляє файл цілком, оригінал завантажується раз). Задачі різних файлів → 422 `JOBS_FROM_DIFFERENT_FILES`; невідома задача → 404; інше тіло → 400.
-- Задачі `QUEUED` / `RUNNING` з підтримуваним типом (`THUMBNAIL`, `WAVEFORM`) → `RUNNING`, `startedAt` = зараз, `attempts` + 1 (повторний `claim` після збою дозволено). Завершені задачі й `PROXY` пропускаються. Файл видалено → активні задачі `CANCELLED`, роботи немає.
-- Відповідь: `{ asset: { id, kind, sizeBytes }, source, jobs: [{ id, type, upload: { url, contentType } }] }`. `source` — тимчасове посилання на читання оригіналу, `upload.url` — на запис результату під ключ, який вибрала платформа (`thumb.jpg` — `image/jpeg`, `waveform.pek` — `application/octet-stream`); обидва діють 3 год (`CLAIM_LINK_TTL_SECONDS`). Немає роботи → `source: null, jobs: []`.
+- Задачі `QUEUED` / `RUNNING` з підтримуваним типом (`THUMBNAIL`, `WAVEFORM`, `PROXY`) → `RUNNING`, `startedAt` і `heartbeatAt` = зараз, `attempts` + 1 (повторний `claim` після збою дозволено). Завершені задачі пропускаються. Файл видалено → активні задачі `CANCELLED`, роботи немає.
+- Відповідь: `{ asset: { id, kind, sizeBytes }, source, jobs: [{ id, type, upload: { url, contentType } }] }`; задача `PROXY` замість `upload` має `full` і `uploads: { high, medium, low, audio }` (кожне `{ url, contentType }`, §5.5). `source` — тимчасове посилання на читання оригіналу, `upload.url` — на запис результату під ключ, який вибрала платформа (`thumb.jpg` — `image/jpeg`, `waveform.pek` — `application/octet-stream`); обидва діють 3 год (`CLAIM_LINK_TTL_SECONDS`). Немає роботи → `source: null, jobs: []`.
 - Тож **у контейнері немає ключів R2** — лише `PROCESSING_HMAC_SECRET`; посилання створюються в момент запуску, а не в момент постановки в чергу, і не протермінуються, поки задача чекає. Код — `server/modules/processing/claim.ts`.
 
 **Контейнер** — пакет `media-worker/` (окремий пакет робочого простору pnpm зі своїми `tsconfig` і тестами; кореневі `tsc` / `vitest` його не перевіряють). Образ `media-worker/container/Dockerfile`: `node:24-alpine` + `ffmpeg` (8.1), код TypeScript запускається Node напряму, без збирання. Вхід — змінні оточення `JOB_IDS` (через кому), `PLATFORM_URL`, `PROCESSING_HMAC_SECRET`. Порядок: `claim` → завантаження оригіналу на диск → `ffprobe` → для кожної задачі результат → запис за посиланням → `complete` (`succeeded` або `failed` з текстом помилки). Мініатюри — 24 кадри по всьому відео способом «стрибків» (24 входи `-threads 1 -ss <час> -i`, кожен кадр масштабується, `hstack`), висота 360, ширина стрічки ≤ 16384 px (`thumbnails.ts`); хвиля — формат `.pek` як у Mac (`src/main/fs/waveform.ts`), файл без звуку → порожня хвиля (0 відрізків), а не помилка (`waveform.ts`). Запити до платформи повторюються при 5xx / недоступності (3 спроби). Наприкінці — один рядок JSON у лог з часом кожного кроку (для замірів M5). Код виходу 0 — про всі задачі повідомлено; 1 — не вдалося (немає змінних, `claim` відмовив, платформа недоступна) — Worker запустить контейнер ще раз. Локально без Worker: `pnpm --dir media-worker container:build`, потім `docker run --rm --platform linux/amd64 -e PLATFORM_URL=http://host.docker.internal:3000 -e PROCESSING_HMAC_SECRET=… -e JOB_IDS=… elevate-media-worker`.
@@ -264,30 +268,33 @@ Vercel Cron щохвилини → GET /api/cron/processing (прибираль�
 - Тести й типи `media-worker` перевіряє і звичайний CI (`ci.yml`).
 - Локально: `cp media-worker/.dev.vars.example media-worker/.dev.vars` (секрет — той самий, що в `.env`; контейнер бачить платформу як `host.docker.internal:3000`), потім `pnpm --dir media-worker dev` (`wrangler dev`, потрібен Docker; образ збирається сам). У `.env` платформи — `MEDIA_WORKER_URL="http://localhost:8787"`, тоді задачі надсилаються самі після завантаження.
 
-**Надсилання задач** — `server/modules/processing/dispatch.ts`. Платформа шле задачі в Worker одразу після постановки (`queueAssetProcessing`): по одному підписаному `POST {MEDIA_WORKER_URL}/jobs` на файл (до 10 задач у запиті, більше — кількома запитами), чекає відповідь не довше 5 с. Worker не відповів або відповів помилкою → це лише рядок у лозі, завантаження все одно успішне; задачу підбере прибиральник. `MEDIA_WORKER_URL` не задано → нічого не надсилається (локальна розробка без Worker); якщо задано, потрібен і `PROCESSING_HMAC_SECRET`.
+**Надсилання задач** — `server/modules/processing/dispatch.ts`. `PROXY` іде в Runpod (§5.5), решта — у Worker. Платформа шле задачі в Worker одразу після постановки (`queueAssetProcessing`): по одному підписаному `POST {MEDIA_WORKER_URL}/jobs` на файл (до 10 задач у запиті, більше — кількома запитами), чекає відповідь не довше 5 с. Worker не відповів або відповів помилкою → це лише рядок у лозі, завантаження все одно успішне; задачу підбере прибиральник. `MEDIA_WORKER_URL` не задано → нічого не надсилається (локальна розробка без Worker); якщо задано, потрібен і `PROCESSING_HMAC_SECRET`.
 
 - `dispatchedAt` — коли задачу востаннє віддали Worker (ставиться перед відправкою, тож невдала спроба теж рахується).
-- Повторна обробка (`POST …/process`) надсилає ще раз і задачі, що вже стоять у черзі (`QUEUED`), — кнопка допомагає й тоді, коли задача «застрягла». Дублів не буде: Durable Object файлу ігнорує задачі, які вже виконує або тримає в черзі.
+- Повторна обробка (`POST …/process`) надсилає ще раз і задачі, що вже стоять у черзі (`QUEUED`), — кнопка допомагає й тоді, коли задача «застрягла». Дублів не буде: Durable Object файлу ігнорує задачі, які вже виконує або тримає в черзі. Виняток — `PROXY`, яку вже прийняв Runpod (`runpodJobId` є): її не надсилаємо, бо Runpod запустив би другий воркер; за нею стежить прибиральник.
 
 **Прибиральник** — `GET /api/cron/processing` (`server/modules/processing/sweep.ts`), Vercel Cron щохвилини (`vercel.json`, план Pro). Захист — заголовок `Authorization: Bearer <CRON_SECRET>`, його Vercel додає сам, якщо в проєкті є змінна `CRON_SECRET` (≥ 32 символи); інший заголовок → 401, секрет не задано → 404. За один прохід:
 
 - задачі `QUEUED` видалених файлів → `CANCELLED`;
 - `QUEUED`, створені понад 2 год тому (а для повторних — і запущені востаннє понад 2 год тому, `startedAt`) → `FAILED` «Media worker did not pick up the job» (Worker довго недоступний — файл показує `failed`, і користувач може повторити обробку, а не бачить вічне очікування);
-- `RUNNING`, у яких `startedAt` понад 35 хв тому (таймаут Worker 30 хв + запас) — страховка на випадок, якщо Worker сам не повідомив: спроб менше 3 → назад у `QUEUED` з помилкою «Media worker stopped responding» і надсилаються в цьому ж проході; інакше → `FAILED` з тим самим текстом;
-- `QUEUED`, надіслані понад 2 хв тому → надсилаються ще раз, до 100 задач за прохід. `dispatchedAt` оновлюється одним `UPDATE … RETURNING` з `FOR UPDATE SKIP LOCKED` (найстаріші першими), тож два прибиральники, що збіглися в часі, не надсилають ту саму задачу двічі (Vercel може викликати cron двічі або пропустити — обидва випадки безпечні).
-- Відповідь: `{ enabled, cancelled, failed, retried, resent, unsent }`; без `MEDIA_WORKER_URL` → `{ enabled: false }` і нічого не змінюється.
-- Таймаут Worker (`JOB_TIMEOUT_SECONDS` у `wrangler.jsonc`, 1800) і поріг `RUNNING_LIMIT_MS` (35 хв) пов'язані: збільшуючи перший, збільшуйте й другий.
+- задачі видалених файлів, які тримає Runpod, — спершу скасування в Runpod (`/cancel`), потім `CANCELLED`;
+- `RUNNING`, від яких понад 5 хв (`SILENCE_LIMIT_MS`) немає «я живий» (`heartbeatAt`, або `startedAt`, якщо сигналу ще не було) — для всіх типів, і Cloudflare, і Runpod. Контейнер шле сигнал щохвилини, тож задача, що чесно працює годину, не перериється, а та, що зависла чи зникла, повториться за ~5 хв замість 35. Задачу в Runpod спершу скасовуємо там. Спроб менше 3 → назад у `QUEUED` з помилкою «Media worker stopped responding» (`runpodJobId` скидається) і надсилаються в цьому ж проході; інакше → `FAILED` з тим самим текстом;
+- `QUEUED`, надіслані понад 2 хв тому → надсилаються ще раз, до 100 задач за прохід. Для `PROXY`, яку вже прийняв Runpod, спершу питаємо її статус (`/status`): ще в черзі чи виконується → не чіпаємо (Runpod може тримати задачу в черзі довго, коли всі воркери зайняті); зникла чи впала → надсилаємо знову; Runpod не відповів → чекаємо до наступного проходу. `dispatchedAt` оновлюється одним `UPDATE … RETURNING` з `FOR UPDATE SKIP LOCKED` (найстаріші першими), тож два прибиральники, що збіглися в часі, не надсилають ту саму задачу двічі (Vercel може викликати cron двічі або пропустити — обидва випадки безпечні).
+- Відповідь: `{ enabled, cancelled, failed, retried, resent, unsent, queuedInRunpod }`; без `MEDIA_WORKER_URL` і без Runpod → `{ enabled: false }` і нічого не змінюється.
+- Таймаут Worker (`JOB_TIMEOUT_SECONDS` у `wrangler.jsonc`, 1800) лишається окремою межею для мініатюр і хвилі; від прибиральника він більше не залежить.
+
+**Сигнал «я живий»** — `POST /api/internal/jobs/heartbeat { "jobIds": ["…"] }` (1–10, підпис як у `complete`), контейнер шле щохвилини, поки робить задачі. Оновлює `heartbeatAt` лише задачам `RUNNING`; відповідь `{ updated }`. Код — `server/modules/processing/heartbeat.ts`.
 - Локально Vercel Cron не працює; прохід запускається вручну: `curl -H "authorization: Bearer $CRON_SECRET" localhost:3000/api/cron/processing`.
 
 **Завершення задачі** — `POST /api/internal/jobs/:id/complete`, викликає контейнер:
 
 - Підпис: `x-elevate-timestamp` — unix-секунди, `x-elevate-signature` — HMAC-SHA256 у hex (малі літери) від рядка `<timestamp>.<тіло запиту як є>` з секретом `PROCESSING_HMAC_SECRET` (≥ 32 символи; спільний з Worker). Немає заголовків, підпис не той або час відрізняється більш ніж на 5 хв → 401. Секрет не задано → маршрут вимкнено (404). Код підпису — `server/modules/processing/signature.ts`, Worker повторює його.
-- Тіло: `{ "status": "succeeded" }` або `{ "status": "failed", "error": "…" }` (1–2000 символів), інакше 400. Відповідь: `{ job: { id, status } }`.
+- Тіло: `{ "status": "succeeded" }` або `{ "status": "failed", "error": "…" }` (1–2000 символів), інакше 400; для `PROXY` ще `succeeded` з `media` і `outputs` та `deferred` (§5.5). Відповідь: `{ job: { id, status } }`.
 - **Ключ результату вибирає платформа**, контейнер його не передає: `…/assets/<assetId>/thumb.jpg` → `Asset.thumbKey`, `…/waveform.pek` → `Asset.waveformKey` (`processingOutputKey`; контейнер отримує посилання на запис під цей ключ у `claim`).
-- `succeeded`: платформа перевіряє файл у R2 (немає → 422 `OUTPUT_MISSING`, задача не змінюється, контейнер може повторити), записує ключ і рахує розмір у `derivedSizeBytes` та в сховище проєкту й користувача — так само, як похідні з браузера (§4.4); задача → `SUCCEEDED`. Файл уже видалено → задача `CANCELLED`. `PROXY` ще не підтримується → 422 `JOB_TYPE_UNSUPPORTED`.
+- `succeeded`: платформа перевіряє файл у R2 (немає → 422 `OUTPUT_MISSING`, задача не змінюється, контейнер може повторити), записує ключ і рахує розмір у `derivedSizeBytes` та в сховище проєкту й користувача — так само, як похідні з браузера (§4.4); задача → `SUCCEEDED`. Файл уже видалено → задача `CANCELLED`. `deferred` для задачі не `PROXY` → 422 `JOB_TYPE_UNSUPPORTED`.
 - `failed`: якщо спроб (`attempts`, рахує `claim`) менше 3 і файл не видалено → задача знову `QUEUED` (текст помилки зберігається, `dispatchedAt` = зараз), прибиральник надішле її ще раз за ~2 хв, відповідь `{ job: { id, status: "QUEUED" } }`; інакше → `FAILED` з текстом помилки. Навіщо: Cloudflare іноді зупиняє контейнер посеред роботи (оновлення версії, перенесення машини) — ffmpeg виходить з кодом 255, контейнер встигає повідомити `failed`, а сам файл у порядку. Справді зіпсований файл теж пробуємо 3 рази — це секунди–хвилини машини. Таймаут Worker теж приходить як `failed`, тож задача, що не вклалась у 30 хв, пробується до 3 разів.
 - Невідома задача → 404. Завершена задача (`SUCCEEDED` / `FAILED` / `CANCELLED`) → 200 без змін, тож повтори безпечні; зміна статусу умовна, одночасні виклики не рахують файл двічі.
-- Видалення файлу прибирає з R2 і `thumb.jpg` / `waveform.pek`, навіть якщо контейнер записав їх, але ще не повідомив.
+- Видалення файлу прибирає з R2 і `thumb.jpg` / `waveform.pek` / `proxy-*.mp4` / `audio.m4a`, навіть якщо контейнер записав їх, але ще не повідомив.
 
 ### 5.3 Ресурси й вартість
 
@@ -299,8 +306,20 @@ Vercel Cron щохвилини → GET /api/cron/processing (прибираль�
 
 **Зроблено (M2.3):**
 
-- `GET …/:id/assets` — у кожного файлу `processing`: `pending` — є задача `QUEUED` / `RUNNING`; `failed` — немає активних, а остання задача якогось потрібного типу `FAILED` / `CANCELLED`; `done` — усе інше (зокрема зображення і файли без задач). Дивимось лише на останню задачу кожного типу, який потрібен цьому виду файлу (відео — `THUMBNAIL` + `WAVEFORM`, аудіо — `WAVEFORM`). Редактор опитує список, поки є `pending`.
-- `POST …/assets/:assetId/process` (сесія, власник проєкту) — повторна обробка: ставить задачі лише тих типів, результату яких у файлу ще немає (`thumbKey` / `waveformKey` порожні) і які зараз не в роботі, тож повторні виклики не дублюють задач. Відповідь: `{ asset: { id, processing } }`. Файл чужий, видалений або ще не `READY` → 404.
+- `GET …/:id/assets` — у кожного файлу `processing`: `pending` — є задача `QUEUED` / `RUNNING`; `failed` — немає активних, а остання задача якогось потрібного типу `FAILED` / `CANCELLED`; `done` — усе інше (зокрема зображення і файли без задач). Дивимось лише на останню задачу кожного типу, який потрібен цьому виду файлу (відео — `THUMBNAIL` + `WAVEFORM`, а з Runpod ще `PROXY`; аудіо — `WAVEFORM`). Задача `DEFERRED` (довгий файл чекає вибору) — це `done`. Редактор опитує список, поки є `pending`.
+- `POST …/assets/:assetId/process` (сесія, власник проєкту) — повторна обробка: ставить задачі лише тих типів, результату яких у файлу ще немає (`thumbKey` / `waveformKey` порожні; для `PROXY` — немає жодного рівня проксі й ще невідома тривалість, тож відкладений довгий файл ця кнопка не чіпає) і які зараз не в роботі, тож повторні виклики не дублюють задач. Відповідь: `{ asset: { id, processing } }`. Файл чужий, видалений або ще не `READY` → 404.
+
+### 5.5 Проксі на сервері (Runpod)
+
+Погоджено із замовником 2026-10-20/21 (лист M6.2.0): проксі й аудіо-копію робить Runpod (8 vCPU), мініатюри й хвиля лишаються на Cloudflare. Увімкнено, коли задані `RUNPOD_API_KEY` і `RUNPOD_ENDPOINT_ID` (лише разом, і потрібен `PROCESSING_HMAC_SECRET`); інакше задач `PROXY` немає зовсім, а браузерні похідні (§4.4) працюють як раніше. Ендпоінти й образ — §5.2.
+
+- **Коли.** Після завантаження відео разом з `THUMBNAIL` / `WAVEFORM` ставиться `PROXY` (`full: false`), і редактор бачить `processing: pending`, доки вона не завершиться.
+- **Відправка** — `server/modules/processing/runpod.ts`: `POST https://api.runpod.ai/v2/<RUNPOD_ENDPOINT_ID>/run { input: { jobIds: [id] } }`, по одній задачі, таймаут 5 с; id задачі Runpod → `ProcessingJob.runpodJobId`. Не вдалося → рядок у лозі, задачу надішле прибиральник. `PLATFORM_URL` і секрет HMAC контейнер бере з налаштувань ендпоінта.
+- **`claim`** віддає `full` і чотири посилання на запис (3 год): `proxy-high.mp4`, `proxy-medium.mp4`, `proxy-low.mp4` (`video/mp4`), `audio.m4a` (`audio/mp4`), усі в `…/assets/<assetId>/`.
+- **Довгі файли** (4K довше 15 хв, 1080p довше 30 хв): при `full: false` контейнер лише дізнається тривалість і розміри (не качаючи весь файл) і завершує задачу `{ "status": "deferred", "reason": "LONG_FILE", "media": { durationMs, width?, height? } }` → платформа записує `durationMs` / `width` / `height` у файл, задача → `DEFERRED`, `processing` = `done`. Далі вибір за користувачем у редакторі.
+- **`succeeded`**: `{ "status": "succeeded", "media": {…}, "outputs": ["high", "medium", "low", "audio"] }` — у `outputs` лише те, що зроблено (для 720p-оригіналу немає `high`). Хоча б один відеорівень обов'язковий, кожен названий файл має бути в R2 (інакше 422 `OUTPUT_MISSING`). Рівні з `outputs` записуються в `proxyHighKey` / `proxyMediumKey` / `proxyLowKey` / `audioProxyKey`, решта рівнів → `null`; розмір усіх рахується в `derivedSizeBytes` і в квоту одним записом разом з `media`.
+- **Повні проксі на запит** — `POST …/assets/:assetId/proxies { "mode": "full" }` (сесія, власник проєкту). Ставить `PROXY` з `full: true` (контейнер робить проксі всього файлу, хоч яким довгим) і одразу шле в Runpod. Відповідь — як у `…/process`: `{ asset: { id, processing } }`, далі редактор опитує список (§5.4). Якщо `PROXY` цього файлу ще чекає в черзі — їй ставиться `full: true`, другої задачі немає. Якщо вона вже виконується — нова не ставиться: це секунди визначення тривалості, після `DEFERRED` редактор повторює запит. Проксі вже є → нічого не ставиться, `processing` як є. Інший `mode` або без тіла → 400 (`mode` лишає місце для проксі фрагмента — наступний крок); не відео → 400 `NOT_A_VIDEO`; Runpod не налаштовано → 409 `SERVER_PROXIES_OFF`; файл чужий, видалений або ще не `READY` → 404.
+- **Збої.** Повтори й «я живий» — як для решти задач (§5.2); задача в Runpod зникла чи впала → надсилається знову; тиха понад 5 хв → скасування в Runpod і повтор (до 3 спроб); файл видалено → скасування в Runpod.
 
 ## 6. AI-чат і AI-фічі
 

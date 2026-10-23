@@ -2,9 +2,20 @@ import "server-only";
 import { prisma } from "@/server/db";
 import type { Asset, ProcessingJobType } from "@/server/generated/prisma/client";
 import { notFound, unprocessable } from "@/server/http/errors";
-import { PROCESSED_FILES, saveDerivedKey } from "@/server/modules/assets/derived";
+import {
+  type DerivedField,
+  PROCESSED_FILES,
+  PROXY_FILES,
+  saveDerivedKey,
+  saveDerivedKeys,
+} from "@/server/modules/assets/derived";
 import { assetDerivedKey, headObject } from "@/server/storage";
-import { jobCompleteSchema } from "@/shared/schemas/processing";
+import {
+  jobCompleteSchema,
+  type MediaSummary,
+  PROXY_OUTPUTS,
+  type ProxyOutput,
+} from "@/shared/schemas/processing";
 
 export const PROCESSING_OUTPUTS: Partial<
   Record<ProcessingJobType, (typeof PROCESSED_FILES)[keyof typeof PROCESSED_FILES]>
@@ -27,7 +38,7 @@ export function processingOutputKey(
 
 async function finishJob(
   id: string,
-  data: { status: "SUCCEEDED" | "FAILED" | "CANCELLED"; error?: string | null },
+  data: { status: "SUCCEEDED" | "DEFERRED" | "FAILED" | "CANCELLED"; error?: string | null },
 ) {
   await prisma.processingJob.updateMany({
     where: { id, status: { in: [...ACTIVE] } },
@@ -52,6 +63,34 @@ async function retryJob(id: string, error: string) {
   return count > 0 ? { id, status: "QUEUED" as const } : null;
 }
 
+const mediaFields = (media: MediaSummary | undefined) =>
+  media
+    ? { durationMs: media.durationMs, width: media.width ?? null, height: media.height ?? null }
+    : {};
+
+async function completeProxyJob(
+  job: { id: string; asset: Asset },
+  outputs: ProxyOutput[],
+  media: MediaSummary | undefined,
+) {
+  const { asset } = job;
+  if (!outputs.some((name) => name !== "audio")) {
+    throw unprocessable("Proxy job made no video", { code: "OUTPUT_MISSING" });
+  }
+  const keys: Partial<Record<DerivedField, string | null>> = {};
+  for (const name of PROXY_OUTPUTS) {
+    const file = PROXY_FILES[name];
+    const key = assetDerivedKey(asset.ownerId, asset.projectId, asset.id, file.name);
+    if (outputs.includes(name) && !(await headObject(key))) {
+      throw unprocessable("Job result was not uploaded", { code: "OUTPUT_MISSING", output: name });
+    }
+    keys[file.field] = outputs.includes(name) ? key : null;
+  }
+  const saved = await saveDerivedKeys(asset, keys, mediaFields(media));
+  if (!saved) return finishJob(job.id, { status: "CANCELLED" });
+  return finishJob(job.id, { status: "SUCCEEDED", error: null });
+}
+
 export async function completeProcessingJob(jobId: string, input: unknown) {
   const result = jobCompleteSchema.parse(input);
   const job = await prisma.processingJob.findUnique({
@@ -69,13 +108,25 @@ export async function completeProcessingJob(jobId: string, input: unknown) {
     );
   }
 
+  const { asset } = job;
+  if (result.status === "deferred" && job.type !== "PROXY") {
+    throw unprocessable("Only proxy jobs can be deferred", { code: "JOB_TYPE_UNSUPPORTED" });
+  }
+  if (asset.deletedAt) return finishJob(job.id, { status: "CANCELLED" });
+
+  if (result.status === "deferred") {
+    await prisma.asset.updateMany({
+      where: { id: asset.id, deletedAt: null },
+      data: mediaFields(result.media),
+    });
+    return finishJob(job.id, { status: "DEFERRED", error: null });
+  }
+  if (job.type === "PROXY") return completeProxyJob(job, result.outputs ?? [], result.media);
+
   const output = PROCESSING_OUTPUTS[job.type];
   if (!output) {
     throw unprocessable("This job type can't be completed yet", { code: "JOB_TYPE_UNSUPPORTED" });
   }
-
-  const { asset } = job;
-  if (asset.deletedAt) return finishJob(job.id, { status: "CANCELLED" });
 
   const key = assetDerivedKey(asset.ownerId, asset.projectId, asset.id, output.name);
   if (!(await headObject(key))) {

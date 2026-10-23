@@ -190,8 +190,10 @@ erDiagram
 | `sizeBytes` | BigInt | розмір оригіналу |
 | `sourceKey` | text | ключ оригіналу в R2 |
 | `status` | enum `UPLOADING` / `PROCESSING` / `READY` / `FAILED` | у список редактора потрапляють лише `READY` |
-| `durationMs`, `width`, `height`, `fps`, `hasAudio`, `videoCodec`, `audioCodec` | числа/текст? | результат `probe`; додамо разом з контейнерами |
-| `proxyKey`, `thumbKey`, `waveformKey`, `audioProxyKey` | text? | похідні; `proxyKey` і `audioProxyKey` записує браузер через `derived/complete` (ключ рахує сервер), решту — контейнер |
+| `durationMs`, `width`, `height` | int? | записує задача `PROXY` (і при `succeeded`, і при `deferred`); розміри з урахуванням повороту (міграція `server_proxies`) |
+| `fps`, `hasAudio`, `videoCodec`, `audioCodec` | числа/текст? | результат `probe`; додамо разом з відповідною задачею |
+| `proxyHighKey`, `proxyMediumKey`, `proxyLowKey` | text? | рівні серверних проксі (`proxy-high/medium/low.mp4`), записує задача `PROXY`; пропущений рівень — `null` (міграція `server_proxies`) |
+| `proxyKey`, `thumbKey`, `waveformKey`, `audioProxyKey` | text? | похідні; `proxyKey` записує лише браузер через `derived/complete` (ключ рахує сервер), `audioProxyKey` — браузер або задача `PROXY`, решту — контейнер. Коли проксі робить сервер, браузеру запис заборонено (`architecture.md` §4.4) |
 | `derivedSizeBytes` | BigInt, 0 | сума розмірів похідних у R2; входить у `Project.sizeBytes` і `User.storageUsedBytes` |
 | `tags` | text[] | `PATCH …/assets/:id/meta` |
 | `deletedAt` | timestamptz? | м'яке видалення: R2-об'єкти (оригінал і похідні) видаляються одразу, квота звільняється на `sizeBytes + derivedSizeBytes` |
@@ -222,8 +224,11 @@ erDiagram
 |---|---|---|
 | `id` | cuid | передається в контейнер і повертається в callback |
 | `assetId`, `projectId`, `userId` | → | `userId` — чий ліміт списується; видаляються разом із файлом, проєктом, користувачем |
-| `type` | enum `THUMBNAIL` / `WAVEFORM` / `PROXY` | зараз ставляться `THUMBNAIL` і `WAVEFORM` (відео — обидві, аудіо — `WAVEFORM`, зображення — нічого); `PROXY` — для серверного проксі |
-| `status` | enum `QUEUED` / `RUNNING` / `SUCCEEDED` / `FAILED` / `CANCELLED` | `CANCELLED` — файл видалено до завершення |
+| `type` | enum `THUMBNAIL` / `WAVEFORM` / `PROXY` | відео — `THUMBNAIL` і `WAVEFORM`, а коли налаштовано Runpod, ще `PROXY`; аудіо — `WAVEFORM`; зображення — нічого |
+| `status` | enum `QUEUED` / `RUNNING` / `SUCCEEDED` / `DEFERRED` / `FAILED` / `CANCELLED` | `CANCELLED` — файл видалено до завершення; `DEFERRED` — `PROXY` довгого файлу: тривалість відома, повні проксі чекають запиту редактора (`architecture.md` §5.5) |
+| `full` | bool, false | `PROXY`: робити проксі всього файлу, хоч яким довгим (запит редактора `…/proxies`) |
+| `runpodJobId` | text? | id задачі в Runpod — для `/status` і `/cancel`; скидається, коли задача повертається в чергу |
+| `heartbeatAt` | timestamptz? | останній сигнал «я живий» від контейнера (ставиться й на `claim`); тиша понад 5 хв → повтор |
 | `attempts` | int | скільки разів контейнер брав задачу (`claim`) |
 | `error` | text? | текст помилки від контейнера |
 | `dispatchedAt` | timestamptz | коли задачу востаннє надіслали в Worker; за ним прибиральник надсилає ще раз задачі, що зависли в черзі (`architecture.md` §5.2) |
@@ -231,7 +236,7 @@ erDiagram
 
 Індекси: (`projectId`, `status`), (`assetId`, `status`), (`status`, `dispatchedAt`) — для прибиральника, `userId`. Ту саму задачу двічі не ставимо: постановка йде в транзакції з `pg_advisory_xact_lock` на файл і створює лише типи, яких немає серед `QUEUED` / `RUNNING` (частковий унікальний індекс Prisma не описує в схемі). Інші типи (`PROBE`, `SCENES`, `LOUDNESS`, `TRANSCRIBE`), `progress` і `result` додамо, коли з'являться відповідні задачі; задачі без файлу (`assetId` необов'язковий) — теж тоді.
 
-Результат задачі — ключ у полі файлу (`Asset.thumbKey`, `Asset.waveformKey`), розмір — у `derivedSizeBytes`. Стан обробки файлу для редактора (`processing`) не зберігається, а рахується з останньої задачі кожного потрібного типу (`architecture.md` §5.4).
+Результат задачі — ключ у полі файлу (`Asset.thumbKey`, `Asset.waveformKey`, для `PROXY` — рівні проксі, `audioProxyKey` і `durationMs` / `width` / `height`), розмір — у `derivedSizeBytes`. Стан обробки файлу для редактора (`processing`) не зберігається, а рахується з останньої задачі кожного потрібного типу (`architecture.md` §5.4).
 
 ### `Font`
 

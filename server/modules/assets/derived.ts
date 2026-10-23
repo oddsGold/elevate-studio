@@ -7,6 +7,7 @@ import {
   payloadTooLarge,
   unprocessable,
 } from "@/server/http/errors";
+import { runpodConfigured } from "@/server/modules/processing/runpod";
 import { requireOwnedProject } from "@/server/modules/projects";
 import { assetDerivedKey, deleteObjects, headObject, presignPut } from "@/server/storage";
 import type { Asset } from "@/server/generated/prisma/client";
@@ -20,7 +21,15 @@ import {
 export const DERIVED_UPLOAD_TTL_SECONDS = 3600;
 const SAVE_ATTEMPTS = 3;
 
-const DERIVED_FIELDS = ["proxyKey", "audioProxyKey", "thumbKey", "waveformKey"] as const;
+const DERIVED_FIELDS = [
+  "proxyKey",
+  "proxyHighKey",
+  "proxyMediumKey",
+  "proxyLowKey",
+  "audioProxyKey",
+  "thumbKey",
+  "waveformKey",
+] as const;
 export type DerivedField = (typeof DERIVED_FIELDS)[number];
 
 const DERIVED_FILES: Record<DerivedKind, { name: string; mimeType: string; field: DerivedField }> =
@@ -34,6 +43,15 @@ export const PROCESSED_FILES = {
   waveform: { name: "waveform.pek", mimeType: "application/octet-stream", field: "waveformKey" },
 } as const satisfies Record<string, { name: string; mimeType: string; field: DerivedField }>;
 
+export const PROXY_FILES = {
+  high: { name: "proxy-high.mp4", mimeType: "video/mp4", field: "proxyHighKey" },
+  medium: { name: "proxy-medium.mp4", mimeType: "video/mp4", field: "proxyMediumKey" },
+  low: { name: "proxy-low.mp4", mimeType: "video/mp4", field: "proxyLowKey" },
+  audio: { name: "audio.m4a", mimeType: "audio/mp4", field: "audioProxyKey" },
+} as const satisfies Record<string, { name: string; mimeType: string; field: DerivedField }>;
+
+export type ProxyFile = keyof typeof PROXY_FILES;
+
 const derivedKeysOf = (asset: Pick<Asset, DerivedField>) =>
   DERIVED_FIELDS.map((field) => asset[field]).filter((key): key is string => !!key);
 
@@ -44,7 +62,7 @@ export const assetFileKeys = (asset: Asset) => [
   asset.sourceKey,
   ...derivedKeysOf(asset),
   ...DERIVED_KINDS.map((kind) => derivedKey(asset, kind)),
-  ...Object.values(PROCESSED_FILES).map(({ name }) =>
+  ...[...Object.values(PROCESSED_FILES), ...Object.values(PROXY_FILES)].map(({ name }) =>
     assetDerivedKey(asset.ownerId, asset.projectId, asset.id, name),
   ),
 ];
@@ -69,12 +87,28 @@ async function requireReadyVideo(userId: string, projectId: string, assetId: str
   return asset;
 }
 
+function refuseWhenServerMakesProxies() {
+  if (runpodConfigured()) {
+    throw conflict("Proxies are made on the server", { code: "PROXIES_ON_SERVER" });
+  }
+}
+
 async function storedSize(keys: string[]) {
   const heads = await Promise.all(keys.map((key) => headObject(key)));
   return heads.reduce((sum, head) => sum + BigInt(head?.size ?? 0), 0n);
 }
 
-export async function saveDerivedKey(asset: Asset, field: DerivedField, key: string | null) {
+type MediaFields = Partial<Pick<Asset, "durationMs" | "width" | "height">>;
+
+export function saveDerivedKey(asset: Asset, field: DerivedField, key: string | null) {
+  return saveDerivedKeys(asset, { [field]: key });
+}
+
+export async function saveDerivedKeys(
+  asset: Asset,
+  keys: Partial<Record<DerivedField, string | null>>,
+  media: MediaFields = {},
+) {
   let current: Asset | null = asset;
   for (let attempt = 0; attempt < SAVE_ATTEMPTS; attempt++) {
     if (attempt > 0) {
@@ -83,7 +117,7 @@ export async function saveDerivedKey(asset: Asset, field: DerivedField, key: str
     if (!current) return null;
 
     const before = current;
-    const total = await storedSize(derivedKeysOf({ ...before, [field]: key }));
+    const total = await storedSize(derivedKeysOf({ ...before, ...keys }));
     const delta = total - before.derivedSizeBytes;
     const saved = await prisma.$transaction(async (tx) => {
       const { count } = await tx.asset.updateMany({
@@ -93,7 +127,7 @@ export async function saveDerivedKey(asset: Asset, field: DerivedField, key: str
           derivedSizeBytes: before.derivedSizeBytes,
           ...Object.fromEntries(DERIVED_FIELDS.map((f) => [f, before[f]])),
         },
-        data: { [field]: key, derivedSizeBytes: total },
+        data: { ...keys, ...media, derivedSizeBytes: total },
       });
       if (count === 0) return false;
       if (delta !== 0n) {
@@ -120,6 +154,7 @@ export async function presignDerived(
   input: unknown,
 ) {
   const { kind, mimeType } = derivedPresignSchema.parse(input);
+  refuseWhenServerMakesProxies();
   const asset = await requireReadyVideo(userId, projectId, assetId);
   const file = DERIVED_FILES[kind];
   if (mimeType !== file.mimeType) {
@@ -143,6 +178,7 @@ export async function completeDerived(
   input: unknown,
 ) {
   const { kind, r2Key } = derivedCompleteSchema.parse(input);
+  refuseWhenServerMakesProxies();
   const asset = await requireReadyVideo(userId, projectId, assetId);
   const { field } = DERIVED_FILES[kind];
   if (r2Key !== derivedKey(asset, kind)) {

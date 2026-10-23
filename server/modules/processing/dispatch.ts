@@ -1,6 +1,8 @@
 import "server-only";
+import { prisma } from "@/server/db";
 import { env } from "@/server/env";
 import type { ProcessingJob } from "@/server/generated/prisma/client";
+import { runpodConfigured, startRunpodJob } from "./runpod";
 import { SIGNATURE_HEADER, signProcessingRequest, TIMESTAMP_HEADER } from "./signature";
 
 export type DispatchedJob = Pick<ProcessingJob, "id" | "assetId" | "type">;
@@ -43,7 +45,28 @@ async function send(url: string, secret: string, batch: { assetId: string; jobId
   if (!response.ok) throw new Error(`Media worker answered ${response.status}`);
 }
 
-export async function dispatchJobs(jobs: DispatchedJob[]): Promise<string[]> {
+async function dispatchToRunpod(jobs: DispatchedJob[]) {
+  if (!runpodConfigured()) return [];
+  const ids = [...new Set(jobs.map((job) => job.id))];
+  const sent = await Promise.all(
+    ids.map(async (id) => {
+      try {
+        const runpodJobId = await startRunpodJob([id]);
+        await prisma.processingJob.updateMany({
+          where: { id, status: { in: ["QUEUED", "RUNNING"] } },
+          data: { runpodJobId },
+        });
+        return [id];
+      } catch (err) {
+        console.error(`Failed to send job ${id} to Runpod:`, err);
+        return [];
+      }
+    }),
+  );
+  return sent.flat();
+}
+
+async function dispatchToWorker(jobs: DispatchedJob[]): Promise<string[]> {
   const secret = env.PROCESSING_HMAC_SECRET;
   if (!env.MEDIA_WORKER_URL || !secret || jobs.length === 0) return [];
   const url = new URL("/jobs", env.MEDIA_WORKER_URL).toString();
@@ -60,4 +83,11 @@ export async function dispatchJobs(jobs: DispatchedJob[]): Promise<string[]> {
     }),
   );
   return sent.flat();
+}
+
+export async function dispatchJobs(jobs: DispatchedJob[]): Promise<string[]> {
+  const proxies = jobs.filter((job) => job.type === "PROXY");
+  const rest = jobs.filter((job) => job.type !== "PROXY");
+  const [runpod, worker] = await Promise.all([dispatchToRunpod(proxies), dispatchToWorker(rest)]);
+  return [...runpod, ...worker];
 }

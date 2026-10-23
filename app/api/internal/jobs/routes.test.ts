@@ -8,6 +8,7 @@ import { signProcessingRequest } from "@/server/modules/processing/signature";
 import { createUser, resetDatabase } from "@/test/db";
 import { POST as complete } from "./[id]/complete/route";
 import { POST as claim } from "./claim/route";
+import { POST as heartbeat } from "./heartbeat/route";
 
 vi.mock("@/server/modules/processing/dispatch", () => ({ dispatchJobs: vi.fn() }));
 
@@ -181,5 +182,50 @@ describe("POST /api/internal/jobs/claim", () => {
     expect((await callClaim("not json")).status).toBe(400);
     expect((await callClaim(JSON.stringify({ jobIds: [] }))).status).toBe(400);
     expect((await callClaim(JSON.stringify({ jobIds: ["missing"] }))).status).toBe(404);
+  });
+});
+
+describe("POST /api/internal/jobs/heartbeat", () => {
+  function callHeartbeat(body: string, signed = true) {
+    const timestamp = String(now());
+    const request = new NextRequest("http://localhost/api/internal/jobs/heartbeat", {
+      method: "POST",
+      body,
+      headers: {
+        "content-type": "application/json",
+        "x-elevate-timestamp": timestamp,
+        ...(signed
+          ? { "x-elevate-signature": signProcessingRequest(SECRET, timestamp, body) }
+          : {}),
+      },
+    });
+    return heartbeat(request, { params: Promise.resolve({}) });
+  }
+
+  it("notes that the worker is still busy with its running jobs", async () => {
+    const running = await createJob();
+    const queued = await createJob();
+    const before = new Date(Date.now() - 10 * 60_000);
+    await prisma.processingJob.update({
+      where: { id: running.id },
+      data: { status: "RUNNING", startedAt: before, heartbeatAt: before },
+    });
+    const body = JSON.stringify({ jobIds: [running.id, queued.id, "missing"] });
+
+    expect((await callHeartbeat(body, false)).status).toBe(401);
+    const response = await callHeartbeat(body);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ updated: 1 });
+    const beat = await prisma.processingJob.findUniqueOrThrow({ where: { id: running.id } });
+    expect(beat.heartbeatAt!.getTime()).toBeGreaterThan(before.getTime());
+    expect(
+      (await prisma.processingJob.findUniqueOrThrow({ where: { id: queued.id } })).heartbeatAt,
+    ).toBeNull();
+  });
+
+  it("answers 400 for invalid bodies", async () => {
+    expect((await callHeartbeat("not json")).status).toBe(400);
+    expect((await callHeartbeat(JSON.stringify({ jobIds: [] }))).status).toBe(400);
   });
 });
