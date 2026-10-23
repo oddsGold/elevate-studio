@@ -1,6 +1,7 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ZodError } from "zod";
 import { prisma } from "@/server/db";
+import { env } from "@/server/env";
 import { ApiError } from "@/server/http/errors";
 import { createProject } from "@/server/modules/projects";
 import { completeUpload, presignUpload } from "@/server/modules/uploads";
@@ -261,6 +262,38 @@ describe("completeDerived", () => {
     await completeDerived(user.id, project.id, assetId, { kind: "proxy", r2Key: key });
 
     expect((await sizes(user.id, project.id)).user).toBe(TERABYTE + 500n);
+  });
+});
+
+describe("derived files from the browser once Runpod makes proxies", () => {
+  afterEach(() => {
+    env.PROCESSING_HMAC_SECRET = undefined;
+    env.RUNPOD_API_KEY = undefined;
+    env.RUNPOD_ENDPOINT_ID = undefined;
+  });
+
+  it("refuses both the link and the completion", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Promo");
+    const assetId = await upload(user.id, project.id, "Clip.mp4", "video/mp4");
+    const proxyKey = await putDerived(user.id, project.id, assetId, "proxy", 500);
+    env.PROCESSING_HMAC_SECRET = "processing-secret-for-tests-0123456789";
+    env.RUNPOD_API_KEY = "runpod-key";
+    env.RUNPOD_ENDPOINT_ID = "endpoint-1";
+
+    for (const kind of ["proxy", "audio"] as const) {
+      const mimeType = kind === "proxy" ? "video/mp4" : "audio/mp4";
+      expect(
+        await failure(presignDerived(user.id, project.id, assetId, { kind, mimeType })),
+      ).toMatchObject({ status: 409, code: "PROXIES_ON_SERVER" });
+    }
+    expect(
+      await failure(
+        completeDerived(user.id, project.id, assetId, { kind: "proxy", r2Key: proxyKey }),
+      ),
+    ).toMatchObject({ status: 409, code: "PROXIES_ON_SERVER" });
+    const asset = await prisma.asset.findUniqueOrThrow({ where: { id: assetId } });
+    expect(asset).toMatchObject({ proxyKey: null, derivedSizeBytes: 0n });
   });
 });
 

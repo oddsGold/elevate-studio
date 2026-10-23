@@ -40,4 +40,8 @@ export type JobClaim = z.infer<typeof jobClaimSchema>;
 
 export const jobHeartbeatSchema = jobClaimSchema;
 
+export const proxyRequestSchema = z.object({ mode: z.literal("full") });
+
+export type ProxyRequest = z.infer<typeof proxyRequestSchema>;
+
 export type JobHeartbeat = z.infer<typeof jobHeartbeatSchema>;

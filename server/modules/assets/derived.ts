@@ -7,6 +7,7 @@ import {
   payloadTooLarge,
   unprocessable,
 } from "@/server/http/errors";
+import { runpodConfigured } from "@/server/modules/processing/runpod";
 import { requireOwnedProject } from "@/server/modules/projects";
 import { assetDerivedKey, deleteObjects, headObject, presignPut } from "@/server/storage";
 import type { Asset } from "@/server/generated/prisma/client";
@@ -86,6 +87,12 @@ async function requireReadyVideo(userId: string, projectId: string, assetId: str
   return asset;
 }
 
+function refuseWhenServerMakesProxies() {
+  if (runpodConfigured()) {
+    throw conflict("Proxies are made on the server", { code: "PROXIES_ON_SERVER" });
+  }
+}
+
 async function storedSize(keys: string[]) {
   const heads = await Promise.all(keys.map((key) => headObject(key)));
   return heads.reduce((sum, head) => sum + BigInt(head?.size ?? 0), 0n);
@@ -147,6 +154,7 @@ export async function presignDerived(
   input: unknown,
 ) {
   const { kind, mimeType } = derivedPresignSchema.parse(input);
+  refuseWhenServerMakesProxies();
   const asset = await requireReadyVideo(userId, projectId, assetId);
   const file = DERIVED_FILES[kind];
   if (mimeType !== file.mimeType) {
@@ -170,6 +178,7 @@ export async function completeDerived(
   input: unknown,
 ) {
   const { kind, r2Key } = derivedCompleteSchema.parse(input);
+  refuseWhenServerMakesProxies();
   const asset = await requireReadyVideo(userId, projectId, assetId);
   const { field } = DERIVED_FILES[kind];
   if (r2Key !== derivedKey(asset, kind)) {

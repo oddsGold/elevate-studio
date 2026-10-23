@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ZodError } from "zod";
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
 import type { AssetKind } from "@/server/generated/prisma/client";
@@ -14,6 +15,7 @@ import {
   processingState,
   queueAssetProcessing,
   reprocessProjectAsset,
+  requestProjectAssetProxies,
 } from "./index";
 
 vi.mock("./dispatch", () => ({ dispatchJobs: vi.fn() }));
@@ -178,6 +180,22 @@ describe("queueAssetProcessing", () => {
       "WAVEFORM:FAILED",
       "WAVEFORM:QUEUED",
     ]);
+  });
+
+  it("does not send again a proxy job Runpod already holds", async () => {
+    useRunpod();
+    const asset = await createAsset("VIDEO");
+    const jobs = await queueAssetProcessing(asset);
+    await prisma.processingJob.updateMany({
+      where: { assetId: asset.id, type: "PROXY" },
+      data: { runpodJobId: "runpod-1" },
+    });
+
+    await queueAssetProcessing(asset);
+
+    expect(dispatched).toHaveBeenLastCalledWith(
+      jobs.filter((job) => job.type !== "PROXY").map((job) => expect.objectContaining(job)),
+    );
   });
 
   it("queues each job once when called at the same time", async () => {
@@ -402,6 +420,108 @@ describe("reprocessProjectAsset", () => {
     });
     await expect(
       reprocessProjectAsset(asset.ownerId, asset.projectId, asset.id),
+    ).rejects.toMatchObject({ status: 404 });
+    expect(await jobsOf(asset.id)).toEqual([]);
+  });
+});
+
+describe("requestProjectAssetProxies", () => {
+  const full = { mode: "full" };
+
+  it("queues full proxies of a long video left for later", async () => {
+    useRunpod();
+    const asset = await createAsset("VIDEO");
+    await prisma.asset.update({ where: { id: asset.id }, data: { durationMs: 3_600_000 } });
+    await prisma.processingJob.create({
+      data: {
+        assetId: asset.id,
+        projectId: asset.projectId,
+        userId: asset.ownerId,
+        type: "PROXY",
+        status: "DEFERRED",
+      },
+    });
+
+    expect(
+      await requestProjectAssetProxies(asset.ownerId, asset.projectId, asset.id, full),
+    ).toEqual({ id: asset.id, processing: "pending" });
+
+    const jobs = await prisma.processingJob.findMany({
+      where: { assetId: asset.id, status: "QUEUED" },
+    });
+    expect(jobs).toEqual([expect.objectContaining({ type: "PROXY", full: true })]);
+    expect(dispatched).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ id: jobs[0].id, type: "PROXY" }),
+    ]);
+  });
+
+  it("makes a proxy job still waiting full instead of adding another", async () => {
+    useRunpod();
+    const asset = await createAsset("VIDEO");
+    await queueAssetProcessing(asset, ["PROXY"]);
+    await prisma.processingJob.updateMany({
+      where: { assetId: asset.id },
+      data: { runpodJobId: "runpod-1" },
+    });
+
+    await requestProjectAssetProxies(asset.ownerId, asset.projectId, asset.id, full);
+
+    expect(await jobsOf(asset.id)).toEqual([
+      expect.objectContaining({ type: "PROXY", status: "QUEUED", full: true }),
+    ]);
+    expect(dispatched).toHaveBeenCalledOnce();
+  });
+
+  it("queues nothing when the video already has proxies", async () => {
+    useRunpod();
+    const asset = await createAsset("VIDEO");
+    await prisma.asset.update({ where: { id: asset.id }, data: { proxyLowKey: "proxy-low.mp4" } });
+
+    expect(
+      await requestProjectAssetProxies(asset.ownerId, asset.projectId, asset.id, full),
+    ).toEqual({ id: asset.id, processing: "done" });
+    expect(await jobsOf(asset.id)).toEqual([]);
+  });
+
+  it("refuses files that are not videos, other modes and servers without Runpod", async () => {
+    const video = await createAsset("VIDEO");
+    const audio = await createAsset("AUDIO");
+    const request = (asset: typeof video, input: unknown) =>
+      requestProjectAssetProxies(asset.ownerId, asset.projectId, asset.id, input);
+
+    await expect(request(video, full)).rejects.toMatchObject({
+      status: 409,
+      details: { code: "SERVER_PROXIES_OFF" },
+    });
+    useRunpod();
+    await expect(request(audio, full)).rejects.toMatchObject({
+      status: 400,
+      details: { code: "NOT_A_VIDEO" },
+    });
+    await expect(request(video, {})).rejects.toBeInstanceOf(ZodError);
+    await expect(request(video, { mode: "range" })).rejects.toBeInstanceOf(ZodError);
+    expect(await jobsOf(video.id)).toEqual([]);
+  });
+
+  it("answers 404 for other people's, deleted and unfinished files", async () => {
+    useRunpod();
+    const asset = await createAsset("VIDEO");
+    const other = await createUser();
+    await expect(
+      requestProjectAssetProxies(other.id, asset.projectId, asset.id, full),
+    ).rejects.toMatchObject({ status: 404 });
+
+    await prisma.asset.update({ where: { id: asset.id }, data: { status: "UPLOADING" } });
+    await expect(
+      requestProjectAssetProxies(asset.ownerId, asset.projectId, asset.id, full),
+    ).rejects.toMatchObject({ status: 404 });
+
+    await prisma.asset.update({
+      where: { id: asset.id },
+      data: { status: "READY", deletedAt: new Date() },
+    });
+    await expect(
+      requestProjectAssetProxies(asset.ownerId, asset.projectId, asset.id, full),
     ).rejects.toMatchObject({ status: 404 });
     expect(await jobsOf(asset.id)).toEqual([]);
   });
