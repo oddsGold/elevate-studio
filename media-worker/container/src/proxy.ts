@@ -126,12 +126,33 @@ function audioOutputArgs(output: string) {
   ];
 }
 
-export function proxyLevelsArgs(source: string, outputs: ProxyOutput[], audio?: string) {
+export type ProxyRange = { startMs: number; endMs: number };
+
+const seconds = (ms: number) => (ms / 1000).toFixed(3);
+
+export function networkInputArgs(source: string) {
+  return /^https?:\/\//.test(source)
+    ? ["-reconnect", "1", "-reconnect_on_network_error", "1", "-reconnect_delay_max", "10"]
+    : [];
+}
+
+export function rangeInputArgs({ startMs, endMs }: ProxyRange) {
+  return ["-ss", seconds(startMs), "-t", seconds(endMs - startMs)];
+}
+
+export function proxyLevelsArgs(
+  source: string,
+  outputs: ProxyOutput[],
+  audio?: string,
+  range?: ProxyRange,
+) {
   return [
     "-v",
     "error",
     "-nostdin",
     "-y",
+    ...networkInputArgs(source),
+    ...(range ? rangeInputArgs(range) : []),
     "-i",
     source,
     ...outputs.flatMap(({ level, path }) => proxyLevelOutputArgs(level, path)),
@@ -140,7 +161,16 @@ export function proxyLevelsArgs(source: string, outputs: ProxyOutput[], audio?: 
 }
 
 export function audioProxyArgs(source: string, output: string) {
-  return ["-v", "error", "-nostdin", "-y", "-i", source, ...audioOutputArgs(output)];
+  return [
+    "-v",
+    "error",
+    "-nostdin",
+    "-y",
+    ...networkInputArgs(source),
+    "-i",
+    source,
+    ...audioOutputArgs(output),
+  ];
 }
 
 export async function makeProxy(source: string, info: MediaInfo, workDir: string) {
@@ -150,9 +180,9 @@ export async function makeProxy(source: string, info: MediaInfo, workDir: string
   return output;
 }
 
-const levelOutput = (level: ProxyLevel, workDir: string) => ({
+const levelOutput = (level: ProxyLevel, workDir: string, prefix = "proxy") => ({
   level,
-  path: join(workDir, `proxy-${level.name}.mp4`),
+  path: join(workDir, `${prefix}-${level.name}.mp4`),
 });
 
 export async function makeProxyLevel(
@@ -176,6 +206,29 @@ export async function makeProxyLevels(source: string, info: MediaInfo, workDir: 
     outputs.map(({ level, path }) => [level.name, path]),
   );
   return { levels, audio };
+}
+
+export function clampRange(range: ProxyRange, info: MediaInfo): ProxyRange | null {
+  const durationMs = Math.round(info.durationSeconds * 1000);
+  const startMs = Math.max(0, range.startMs);
+  const endMs = durationMs > 0 ? Math.min(range.endMs, durationMs) : range.endMs;
+  return endMs > startMs ? { startMs, endMs } : null;
+}
+
+export async function makeRangeProxyLevels(
+  source: string,
+  info: MediaInfo,
+  workDir: string,
+  range: ProxyRange,
+  prefix = "range",
+) {
+  if (!info.hasVideo) throw new Error("File has no video track");
+  const outputs = proxyLevelsFor(info).map((level) => levelOutput(level, workDir, prefix));
+  await run("ffmpeg", proxyLevelsArgs(source, outputs, undefined, range));
+  const levels: Partial<Record<ProxyLevelName, string>> = Object.fromEntries(
+    outputs.map(({ level, path }) => [level.name, path]),
+  );
+  return levels;
 }
 
 export async function makeAudioProxy(source: string, info: MediaInfo, workDir: string) {

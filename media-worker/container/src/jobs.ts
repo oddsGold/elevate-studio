@@ -8,8 +8,15 @@ import {
   type MediaSummary,
   type platformClient,
   type ProxyOutputName,
+  type Upload,
 } from "./platform.ts";
-import { isLongFile, makeProxyLevels } from "./proxy.ts";
+import {
+  clampRange,
+  isLongFile,
+  makeAudioProxy,
+  makeProxyLevels,
+  makeRangeProxyLevels,
+} from "./proxy.ts";
 import { makeThumbnails } from "./thumbnails.ts";
 import { download, upload, uploadFile } from "./transfer.ts";
 import { makeWaveform } from "./waveform.ts";
@@ -23,6 +30,8 @@ export type JobTools = {
   makeThumbnails: typeof makeThumbnails;
   makeWaveform: typeof makeWaveform;
   makeProxyLevels: typeof makeProxyLevels;
+  makeRangeProxyLevels: typeof makeRangeProxyLevels;
+  makeAudioProxy: typeof makeAudioProxy;
   upload: typeof upload;
   uploadFile: typeof uploadFile;
   heartbeatIntervalMs?: number;
@@ -35,6 +44,8 @@ export const jobTools = (platform: JobTools["platform"]): JobTools => ({
   makeThumbnails,
   makeWaveform,
   makeProxyLevels,
+  makeRangeProxyLevels,
+  makeAudioProxy,
   upload,
   uploadFile,
 });
@@ -49,6 +60,8 @@ const mediaSummary = (info: MediaInfo): MediaSummary => ({
 
 type ProxyJob = Extract<ClaimedJob, { type: "PROXY" }>;
 const isProxyJob = (job: ClaimedJob): job is ProxyJob => job.type === "PROXY";
+type RangeJob = Extract<ClaimedJob, { type: "PROXY_RANGE" }>;
+const isRangeJob = (job: ClaimedJob): job is RangeJob => job.type === "PROXY_RANGE";
 
 export type JobsReport = {
   results: Record<string, string>;
@@ -69,6 +82,20 @@ export async function runJobs(jobIds: string[], tools: JobTools): Promise<JobsRe
     }
   }
 
+  async function uploadOutputs(
+    uploads: Partial<Record<ProxyOutputName, Upload>>,
+    files: [ProxyOutputName, string | undefined][],
+  ) {
+    const outputs: ProxyOutputName[] = [];
+    for (const [name, file] of files) {
+      const target = uploads[name];
+      if (!file || !target) continue;
+      await step(`upload ${name}`, () => tools.uploadFile(target.url, target.contentType, file));
+      outputs.push(name);
+    }
+    return outputs;
+  }
+
   const claim = await step("claim", () => platform.claim(jobIds));
   const report: Record<string, unknown> = { assetId: claim.asset.id, kind: claim.asset.kind };
   const results: Record<string, string> = {};
@@ -83,27 +110,60 @@ export async function runJobs(jobIds: string[], tools: JobTools): Promise<JobsRe
   const workDir = await mkdtemp(join(tmpdir(), "media-"));
   try {
     let jobs = claim.jobs;
-    if (jobs.some((job) => isProxyJob(job) && !job.full)) {
-      let remote: MediaInfo | undefined;
+    let remote: MediaInfo | undefined;
+    let remoteError: unknown;
+    if (jobs.some((job) => (isProxyJob(job) && !job.full) || isRangeJob(job))) {
       try {
         remote = await step("probe source", () => tools.probe(source));
       } catch (err) {
+        remoteError = err;
         console.error("Original could not be probed by link", errorText(err));
       }
-      if (remote && isLongFile(remote)) {
-        const deferred = jobs.filter((job) => isProxyJob(job) && !job.full);
-        for (const job of deferred) {
-          await platform.complete(job.id, {
-            status: "deferred",
-            reason: "LONG_FILE",
-            media: mediaSummary(remote),
-          });
-          results[job.type] = "deferred";
-        }
-        jobs = jobs.filter((job) => !deferred.includes(job));
-        if (jobs.length === 0) return { ...report, ...remote, results, timings };
+    }
+    if (remote && isLongFile(remote)) {
+      const deferred = jobs.filter((job) => isProxyJob(job) && !job.full);
+      for (const job of deferred) {
+        await platform.complete(job.id, {
+          status: "deferred",
+          reason: "LONG_FILE",
+          media: mediaSummary(remote),
+        });
+        results[job.type] = "deferred";
+      }
+      jobs = jobs.filter((job) => !deferred.includes(job));
+    }
+
+    for (const job of jobs.filter(isRangeJob)) {
+      try {
+        if (!remote) throw remoteError ?? new Error("Original could not be probed");
+        const info = remote;
+        if (!info.hasVideo) throw new Error("File has no video track");
+        const range = clampRange(job, info);
+        if (!range) throw new Error("Range is outside the file");
+        const levels = await step("range proxies", () =>
+          tools.makeRangeProxyLevels(source, info, workDir, range, `range-${job.id}`),
+        );
+        const audio =
+          job.uploads.audio && info.hasAudio
+            ? await step("audio copy", () => tools.makeAudioProxy(source, info, workDir))
+            : undefined;
+        const outputs = await uploadOutputs(job.uploads, [
+          ["high", levels.high],
+          ["medium", levels.medium],
+          ["low", levels.low],
+          ["audio", audio],
+        ]);
+        await step("complete PROXY_RANGE", () =>
+          platform.complete(job.id, { status: "succeeded", media: mediaSummary(info), outputs }),
+        );
+        results[job.type] = "succeeded";
+      } catch (err) {
+        await platform.complete(job.id, { status: "failed", error: errorText(err) });
+        results[job.type] = `failed: ${errorText(err)}`;
       }
     }
+    const rest = jobs.filter((job): job is Exclude<ClaimedJob, RangeJob> => !isRangeJob(job));
+    if (rest.length === 0) return { ...report, ...remote, results, timings };
 
     const local = join(workDir, "source");
     let info: MediaInfo;
@@ -111,7 +171,7 @@ export async function runJobs(jobIds: string[], tools: JobTools): Promise<JobsRe
       await step("download", () => tools.download(source, local));
       info = await step("probe", () => tools.probe(local));
     } catch (err) {
-      for (const job of jobs) {
+      for (const job of rest) {
         await platform.complete(job.id, { status: "failed", error: errorText(err) });
         results[job.type] = "failed";
       }
@@ -119,26 +179,17 @@ export async function runJobs(jobIds: string[], tools: JobTools): Promise<JobsRe
     }
     Object.assign(report, { sizeBytes: claim.asset.sizeBytes, ...info });
 
-    for (const job of jobs) {
+    for (const job of rest) {
       try {
         if (isProxyJob(job)) {
           if (!info.hasVideo) throw new Error("File has no video track");
           const made = await step("proxies", () => tools.makeProxyLevels(local, info, workDir));
-          const files: [ProxyOutputName, string | undefined][] = [
+          const outputs = await uploadOutputs(job.uploads, [
             ["high", made.levels.high],
             ["medium", made.levels.medium],
             ["low", made.levels.low],
             ["audio", made.audio],
-          ];
-          const outputs: ProxyOutputName[] = [];
-          for (const [name, file] of files) {
-            if (!file) continue;
-            const target = job.uploads[name];
-            await step(`upload ${name}`, () =>
-              tools.uploadFile(target.url, target.contentType, file),
-            );
-            outputs.push(name);
-          }
+          ]);
           await step("complete PROXY", () =>
             platform.complete(job.id, { status: "succeeded", media: mediaSummary(info), outputs }),
           );

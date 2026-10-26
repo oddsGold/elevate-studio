@@ -7,13 +7,20 @@ export const MAX_ERROR_LENGTH = 2000;
 const ATTEMPTS = 3;
 const RETRY_DELAY_MS = 1000;
 
-export type JobType = "THUMBNAIL" | "WAVEFORM" | "PROXY";
+export type JobType = "THUMBNAIL" | "WAVEFORM" | "PROXY" | "PROXY_RANGE";
 export type ProxyOutputName = "high" | "medium" | "low" | "audio";
 export type Upload = { url: string; contentType: string };
 
 export type ClaimedJob =
   | { id: string; type: "THUMBNAIL" | "WAVEFORM"; upload: Upload }
-  | { id: string; type: "PROXY"; full: boolean; uploads: Record<ProxyOutputName, Upload> };
+  | { id: string; type: "PROXY"; full: boolean; uploads: Record<ProxyOutputName, Upload> }
+  | {
+      id: string;
+      type: "PROXY_RANGE";
+      startMs: number;
+      endMs: number;
+      uploads: Record<Exclude<ProxyOutputName, "audio">, Upload> & { audio?: Upload };
+    };
 
 export type Claim = {
   asset: { id: string; kind: "VIDEO" | "AUDIO" | "IMAGE"; sizeBytes: number };
