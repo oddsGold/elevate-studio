@@ -1,5 +1,5 @@
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
-const DERIVED_NAME = /^[a-z0-9][a-z0-9_-]{0,31}\.[a-z0-9]{1,8}$/;
+const DERIVED_NAME = /^[a-z0-9][a-z0-9_-]{0,63}\.[a-z0-9]{1,8}$/;
 const EXTENSION = /^[a-z0-9]{1,8}$/;
 
 function id(value: string, what: string) {

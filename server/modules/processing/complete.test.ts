@@ -4,7 +4,7 @@ import { prisma } from "@/server/db";
 import type { AssetKind, ProcessingJobType } from "@/server/generated/prisma/client";
 import { ApiError } from "@/server/http/errors";
 import { deleteProjectAsset } from "@/server/modules/assets";
-import { assetFileKeys, PROXY_FILES } from "@/server/modules/assets/derived";
+import { assetFileKeys, PROXY_FILES, proxyRangeKey } from "@/server/modules/assets/derived";
 import { toEditorAssetDTO } from "@/server/modules/assets/editor-dto";
 import { createProject } from "@/server/modules/projects";
 import { assetDerivedKey, deleteObjects, headObject, presignPut } from "@/server/storage";
@@ -371,6 +371,136 @@ describe("completeProcessingJob", () => {
     });
   });
 
+  describe("proxy range jobs", () => {
+    const media = { durationMs: 14_400_000, width: 3840, height: 2160 };
+
+    async function createRangeJob() {
+      const created = await createJob("THUMBNAIL");
+      const { asset, project, user } = created;
+      const range = await prisma.assetProxyRange.create({
+        data: { assetId: asset.id, startMs: 6_235_000, endMs: 6_425_000 },
+      });
+      const job = await prisma.processingJob.create({
+        data: {
+          assetId: asset.id,
+          projectId: project.id,
+          userId: user.id,
+          type: "PROXY_RANGE",
+          proxyRangeId: range.id,
+        },
+      });
+      return { ...created, range, job };
+    }
+
+    const audioKey = (asset: { id: string; projectId: string; ownerId: string }) =>
+      assetDerivedKey(asset.ownerId, asset.projectId, asset.id, PROXY_FILES.audio.name);
+
+    it("records the range levels, the audio copy and the length, and counts them once", async () => {
+      const { user, project, asset, range, job } = await createRangeJob();
+      await putObject(proxyRangeKey(asset, range.id, "high"), 40);
+      await putObject(proxyRangeKey(asset, range.id, "medium"), 20);
+      await putObject(proxyRangeKey(asset, range.id, "low"), 5);
+      await putObject(audioKey(asset), 7);
+      const result = {
+        status: "succeeded",
+        media,
+        outputs: ["high", "medium", "low", "audio"],
+      } as const;
+
+      const [first, second] = await Promise.all([
+        completeProcessingJob(job.id, result),
+        completeProcessingJob(job.id, result),
+      ]);
+
+      expect([first.status, second.status]).toEqual(["SUCCEEDED", "SUCCEEDED"]);
+      expect(
+        await prisma.assetProxyRange.findUniqueOrThrow({ where: { id: range.id } }),
+      ).toMatchObject({
+        highKey: proxyRangeKey(asset, range.id, "high"),
+        mediumKey: proxyRangeKey(asset, range.id, "medium"),
+        lowKey: proxyRangeKey(asset, range.id, "low"),
+        sizeBytes: 65n,
+      });
+      expect(await prisma.asset.findUniqueOrThrow({ where: { id: asset.id } })).toMatchObject({
+        audioProxyKey: audioKey(asset),
+        proxyHighKey: null,
+        durationMs: 14_400_000,
+        width: 3840,
+        height: 2160,
+        derivedSizeBytes: 72n,
+      });
+      expect(await sizes(user.id, project.id)).toEqual({ project: 72n, user: 72n });
+    });
+
+    it("keeps range sizes counted when other results arrive later", async () => {
+      const { user, project, asset, range, job } = await createRangeJob();
+      await putObject(proxyRangeKey(asset, range.id, "low"), 5);
+      await completeProcessingJob(job.id, { status: "succeeded", media, outputs: ["low"] });
+      const thumb = await prisma.processingJob.findFirstOrThrow({
+        where: { assetId: asset.id, type: "THUMBNAIL" },
+      });
+      await putObject(processingOutputKey(asset, "THUMBNAIL")!, 10);
+
+      await completeProcessingJob(thumb.id, { status: "succeeded" });
+
+      expect(await prisma.asset.findUniqueOrThrow({ where: { id: asset.id } })).toMatchObject({
+        derivedSizeBytes: 15n,
+        audioProxyKey: null,
+      });
+      expect(await sizes(user.id, project.id)).toEqual({ project: 15n, user: 15n });
+    });
+
+    it("keeps the job running when a reported level is not in storage", async () => {
+      const { asset, range, job } = await createRangeJob();
+      await putObject(proxyRangeKey(asset, range.id, "low"), 5);
+
+      expect(
+        await failure(
+          completeProcessingJob(job.id, { status: "succeeded", outputs: ["medium", "low"] }),
+        ),
+      ).toMatchObject({ status: 422, code: "OUTPUT_MISSING", output: "medium" });
+      expect(
+        await failure(completeProcessingJob(job.id, { status: "succeeded", outputs: ["audio"] })),
+      ).toMatchObject({ status: 422, code: "OUTPUT_MISSING" });
+      expect(
+        await failure(
+          completeProcessingJob(job.id, { status: "deferred", reason: "LONG_FILE", media }),
+        ),
+      ).toMatchObject({ status: 422, code: "JOB_TYPE_UNSUPPORTED" });
+      expect(await jobOf(job.id)).toMatchObject({ status: "QUEUED" });
+    });
+
+    it("cancels the job of a deleted file and removes what it wrote", async () => {
+      const { user, project, asset, range, job } = await createRangeJob();
+      await putObject(proxyRangeKey(asset, range.id, "low"), 5);
+      await prisma.asset.update({ where: { id: asset.id }, data: { deletedAt: new Date() } });
+
+      expect(
+        await completeProcessingJob(job.id, { status: "succeeded", outputs: ["low"] }),
+      ).toMatchObject({ status: "CANCELLED" });
+      expect(await headObject(proxyRangeKey(asset, range.id, "low"))).toBeNull();
+      expect(
+        await prisma.assetProxyRange.findUniqueOrThrow({ where: { id: range.id } }),
+      ).toMatchObject({ lowKey: null, sizeBytes: 0n });
+      expect(await sizes(user.id, project.id)).toEqual({ project: 0n, user: 0n });
+    });
+
+    it("retries a failed range and gives up after the last attempt", async () => {
+      const { job } = await createRangeJob();
+
+      expect(await completeProcessingJob(job.id, { status: "failed", error: "x" })).toMatchObject({
+        status: "QUEUED",
+      });
+      await prisma.processingJob.update({
+        where: { id: job.id },
+        data: { attempts: MAX_JOB_ATTEMPTS },
+      });
+      expect(await completeProcessingJob(job.id, { status: "failed", error: "x" })).toMatchObject({
+        status: "FAILED",
+      });
+    });
+  });
+
   it("answers 404 for unknown jobs and refuses invalid bodies", async () => {
     const { job } = await createJob("THUMBNAIL");
 
@@ -409,5 +539,30 @@ describe("deleting a file", () => {
 
     expect(await headObject(thumb)).toBeNull();
     expect(await headObject(waveform)).toBeNull();
+  });
+
+  it("also deletes the proxy ranges and frees their space", async () => {
+    const { user, project, asset } = await createJob("THUMBNAIL");
+    const range = await prisma.assetProxyRange.create({
+      data: { assetId: asset.id, startMs: 0, endMs: 10_000 },
+    });
+    const job = await prisma.processingJob.create({
+      data: {
+        assetId: asset.id,
+        projectId: project.id,
+        userId: user.id,
+        type: "PROXY_RANGE",
+        proxyRangeId: range.id,
+      },
+    });
+    const low = proxyRangeKey(asset, range.id, "low");
+    await putObject(low, 5);
+    await completeProcessingJob(job.id, { status: "succeeded", outputs: ["low"] });
+    expect(await sizes(user.id, project.id)).toEqual({ project: 5n, user: 5n });
+
+    await deleteProjectAsset(user.id, project.id, asset.id);
+
+    expect(await headObject(low)).toBeNull();
+    expect(await sizes(user.id, project.id)).toEqual({ project: 0n, user: 0n });
   });
 });

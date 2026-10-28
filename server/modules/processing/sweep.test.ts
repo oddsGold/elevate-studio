@@ -342,6 +342,27 @@ describe("sweepProcessingJobs", () => {
       expect(sent).toEqual([]);
     });
 
+    it("watches range proxy jobs in Runpod the same way", async () => {
+      const asset = await createAsset();
+      const held = await createJob(asset, {
+        type: "PROXY_RANGE",
+        dispatchedAt: ago(REDISPATCH_AFTER_MS + MINUTE),
+        runpodJobId: "rp-1",
+      });
+      const lost = await createJob(asset, {
+        type: "PROXY_RANGE",
+        dispatchedAt: ago(REDISPATCH_AFTER_MS + MINUTE),
+        runpodJobId: "rp-2",
+      });
+      runpodStatus["rp-1"] = "IN_PROGRESS";
+
+      expect(await sweepProcessingJobs(NOW)).toMatchObject({ resent: 1, queuedInRunpod: 1 });
+      const runs = runpodCalls.filter((call) => call.path === "/run");
+      expect(runs.map((call) => call.body)).toEqual([{ input: { jobIds: [lost.id] } }]);
+      expect((await reload(held.id)).runpodJobId).toBe("rp-1");
+      expect(sent).toEqual([]);
+    });
+
     it("keeps waiting when Runpod can't tell the job status", async () => {
       vi.spyOn(console, "error").mockImplementation(() => {});
       const asset = await createAsset();

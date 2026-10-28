@@ -11,6 +11,7 @@ import { requireOwnedProject } from "@/server/modules/projects";
 import { proxyRequestSchema } from "@/shared/schemas/processing";
 import { PROCESSING_OUTPUTS } from "./complete";
 import { dispatchJobs } from "./dispatch";
+import { hasProxies } from "./range";
 import { runpodConfigured } from "./runpod";
 
 const JOB_TYPES: Record<AssetKind, ProcessingJobType[]> = {
@@ -26,9 +27,6 @@ export type AssetProcessing = "pending" | "done" | "failed";
 export function processingJobTypes(kind: AssetKind) {
   return JOB_TYPES[kind].filter((type) => type !== "PROXY" || runpodConfigured());
 }
-
-const hasProxies = (asset: Asset) =>
-  Boolean(asset.proxyHighKey || asset.proxyMediumKey || asset.proxyLowKey);
 
 function needsProcessing(asset: Asset, type: ProcessingJobType) {
   if (type === "PROXY") return !hasProxies(asset) && !asset.durationMs;
@@ -157,4 +155,5 @@ export async function requestProjectAssetProxies(
 export { claimProcessingJobs } from "./claim";
 export { recordJobHeartbeat } from "./heartbeat";
 export { completeProcessingJob, processingOutputKey } from "./complete";
+export { queueProxyRange } from "./range";
 export { sweepProcessingJobs } from "./sweep";

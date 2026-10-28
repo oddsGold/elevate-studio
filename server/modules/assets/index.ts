@@ -81,7 +81,16 @@ export async function deleteProjectAsset(userId: string, projectId: string, asse
   if (!deleted) throw notFound("Asset");
 
   try {
-    await deleteObjects(assetFileKeys(deleted));
+    const ranges = await prisma.assetProxyRange.findMany({
+      where: { assetId: deleted.id },
+      select: { id: true },
+    });
+    await deleteObjects(
+      assetFileKeys(
+        deleted,
+        ranges.map((range) => range.id),
+      ),
+    );
   } catch (err) {
     console.error(`Failed to delete files of asset ${deleted.id}:`, err);
   }
