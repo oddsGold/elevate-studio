@@ -41,6 +41,8 @@ erDiagram
     Project ||--o{ AiRun : "чат і пайплайн"
 
     Asset ||--o{ ProcessingJob : "обробка"
+    Asset ||--o{ AssetProxyRange : "проксі фрагментів"
+    AssetProxyRange ||--o| ProcessingJob : "PROXY_RANGE"
     Asset ||--o| Upload : "поки вантажиться"
 
     UsagePeriod ||--o{ UsageEntry : ""
@@ -194,7 +196,7 @@ erDiagram
 | `fps`, `hasAudio`, `videoCodec`, `audioCodec` | числа/текст? | результат `probe`; додамо разом з відповідною задачею |
 | `proxyHighKey`, `proxyMediumKey`, `proxyLowKey` | text? | рівні серверних проксі (`proxy-high/medium/low.mp4`), записує задача `PROXY`; пропущений рівень — `null` (міграція `server_proxies`) |
 | `proxyKey`, `thumbKey`, `waveformKey`, `audioProxyKey` | text? | похідні; `proxyKey` записує лише браузер через `derived/complete` (ключ рахує сервер), `audioProxyKey` — браузер або задача `PROXY`, решту — контейнер. Коли проксі робить сервер, браузеру запис заборонено (`architecture.md` §4.4) |
-| `derivedSizeBytes` | BigInt, 0 | сума розмірів похідних у R2; входить у `Project.sizeBytes` і `User.storageUsedBytes` |
+| `derivedSizeBytes` | BigInt, 0 | сума розмірів похідних у R2, разом із фрагментами (`AssetProxyRange.sizeBytes`); входить у `Project.sizeBytes` і `User.storageUsedBytes` |
 | `tags` | text[] | `PATCH …/assets/:id/meta` |
 | `deletedAt` | timestamptz? | м'яке видалення: R2-об'єкти (оригінал і похідні) видаляються одразу, квота звільняється на `sizeBytes + derivedSizeBytes` |
 
@@ -203,6 +205,21 @@ erDiagram
 🔶 **обговорити — вставка файлу з іншого проєкту** (`link-project-asset`): створюємо новий `Asset` з тим самим `sourceKey` (без копіювання в R2)? Тоді при видаленні треба перевіряти, чи на ключ ще хтось посилається, а квоту рахувати один раз. Альтернатива — копіювати об'єкт у R2 (простіше, але дорожче за місцем).
 
 🔶 **обговорити:** результати `scenes` і транскрипт — окремі таблиці чи JSON у R2 з ключем у `Asset`. Пропозиція: у R2, бо редактор читає їх цілком і в базі по них не шукаємо.
+
+### `AssetProxyRange`
+
+Проксі одного шматка довгого відео (In/Out з редактора, `architecture.md` §5.5; міграція `proxy_ranges`).
+
+| Поле | Тип | Навіщо |
+|---|---|---|
+| `id` | cuid | у ключах файлів (`proxy-range-<id>-high/medium/low.mp4`) і в `DELETE …/proxies/:rangeId` |
+| `assetId` | → Asset | видаляється разом з файлом |
+| `startMs`, `endMs` | int | шматок файлу разом із запасом 5 с з кожного боку, обрізаний по тривалості файлу |
+| `highKey`, `mediumKey`, `lowKey` | text? | рівні проксі фрагмента; усі порожні, поки задача не завершилась; пропущений рівень — `null` |
+| `sizeBytes` | BigInt, 0 | розмір рівнів у R2; додається в `Asset.derivedSizeBytes` і в квоту один раз, коли задача завершилась; при видаленні віднімається і стає 0 |
+| `deletedAt` | timestamptz? | фрагмент видалено (`DELETE`, повні проксі, провалений): його немає в списку й ліміті, задача скасована; рядок живе, доки діють посилання на запис у воркера (3 год + 10 хв), потім прибиральник ще раз видаляє файли в R2 і сам рядок (міграція `proxy_range_deleted_at`) |
+
+Стан фрагмента не зберігається: є хоч один ключ → `ready`; задача `PROXY_RANGE` у черзі чи в роботі → `pending`; інакше → `failed` (такий фрагмент прибирається при наступному запиті фрагмента цього файлу). На файл — не більше 20 живих фрагментів. Коли в файлу готові повні проксі, усі його фрагменти видаляються (позначка `deletedAt`, задачі скасовуються, файли в R2 видаляються), і місце звільняється. Індекси: `assetId`, `deletedAt` (для прибиральника).
 
 ### `Upload`
 
@@ -224,7 +241,8 @@ erDiagram
 |---|---|---|
 | `id` | cuid | передається в контейнер і повертається в callback |
 | `assetId`, `projectId`, `userId` | → | `userId` — чий ліміт списується; видаляються разом із файлом, проєктом, користувачем |
-| `type` | enum `THUMBNAIL` / `WAVEFORM` / `PROXY` | відео — `THUMBNAIL` і `WAVEFORM`, а коли налаштовано Runpod, ще `PROXY`; аудіо — `WAVEFORM`; зображення — нічого |
+| `type` | enum `THUMBNAIL` / `WAVEFORM` / `PROXY` / `PROXY_RANGE` | відео — `THUMBNAIL` і `WAVEFORM`, а коли налаштовано Runpod, ще `PROXY`; аудіо — `WAVEFORM`; зображення — нічого; `PROXY_RANGE` — лише на запит редактора, одна на фрагмент |
+| `proxyRangeId` | → AssetProxyRange?, унікальне | фрагмент задачі `PROXY_RANGE`; видаляється разом із фрагментом |
 | `status` | enum `QUEUED` / `RUNNING` / `SUCCEEDED` / `DEFERRED` / `FAILED` / `CANCELLED` | `CANCELLED` — файл видалено до завершення; `DEFERRED` — `PROXY` довгого файлу: тривалість відома, повні проксі чекають запиту редактора (`architecture.md` §5.5) |
 | `full` | bool, false | `PROXY`: робити проксі всього файлу, хоч яким довгим (запит редактора `…/proxies`) |
 | `runpodJobId` | text? | id задачі в Runpod — для `/status` і `/cancel`; скидається, коли задача повертається в чергу |
@@ -236,7 +254,7 @@ erDiagram
 
 Індекси: (`projectId`, `status`), (`assetId`, `status`), (`status`, `dispatchedAt`) — для прибиральника, `userId`. Ту саму задачу двічі не ставимо: постановка йде в транзакції з `pg_advisory_xact_lock` на файл і створює лише типи, яких немає серед `QUEUED` / `RUNNING` (частковий унікальний індекс Prisma не описує в схемі). Інші типи (`PROBE`, `SCENES`, `LOUDNESS`, `TRANSCRIBE`), `progress` і `result` додамо, коли з'являться відповідні задачі; задачі без файлу (`assetId` необов'язковий) — теж тоді.
 
-Результат задачі — ключ у полі файлу (`Asset.thumbKey`, `Asset.waveformKey`, для `PROXY` — рівні проксі, `audioProxyKey` і `durationMs` / `width` / `height`), розмір — у `derivedSizeBytes`. Стан обробки файлу для редактора (`processing`) не зберігається, а рахується з останньої задачі кожного потрібного типу (`architecture.md` §5.4).
+Результат задачі — ключ у полі файлу (`Asset.thumbKey`, `Asset.waveformKey`, для `PROXY` — рівні проксі, `audioProxyKey` і `durationMs` / `width` / `height`; для `PROXY_RANGE` — рівні в `AssetProxyRange`, а заодно аудіо-копія всього файлу, якщо її ще не було), розмір — у `derivedSizeBytes`. Стан обробки файлу для редактора (`processing`) не зберігається, а рахується з останньої задачі кожного потрібного типу (`architecture.md` §5.4).
 
 ### `Font`
 

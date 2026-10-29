@@ -21,6 +21,7 @@ import {
   PROXY_OUTPUTS,
   type ProxyOutput,
 } from "@/shared/schemas/processing";
+import { dropProxyRanges } from "./range";
 
 export const PROCESSING_OUTPUTS: Partial<
   Record<ProcessingJobType, (typeof PROCESSED_FILES)[keyof typeof PROCESSED_FILES]>
@@ -49,10 +50,11 @@ async function finishJob(
     where: { id, status: { in: [...ACTIVE] } },
     data: { ...data, finishedAt: new Date() },
   });
-  return prisma.processingJob.findUniqueOrThrow({
+  const job = await prisma.processingJob.findUnique({
     where: { id },
     select: { id: true, status: true },
   });
+  return job ?? { id, status: data.status };
 }
 
 async function retryJob(id: string, error: string) {
@@ -97,7 +99,9 @@ async function completeProxyJob(
   }
   const saved = await saveDerivedKeys(asset, keys, mediaFields(media));
   if (!saved) return finishJob(job.id, { status: "CANCELLED" });
-  return finishJob(job.id, { status: "SUCCEEDED", error: null });
+  const finished = await finishJob(job.id, { status: "SUCCEEDED", error: null });
+  await dropProxyRanges(asset);
+  return finished;
 }
 
 async function completeRangeJob(

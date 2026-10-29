@@ -344,10 +344,12 @@ model AssetProxyRange {
   mediumKey String?
   lowKey    String?
   sizeBytes BigInt         @default(0)
+  deletedAt DateTime?
   createdAt DateTime       @default(now())
   updatedAt DateTime       @updatedAt
   job       ProcessingJob?
 
   @@index([assetId])
+  @@index([deletedAt])
   @@map("asset_proxy_range")
 }

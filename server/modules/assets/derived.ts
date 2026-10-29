@@ -122,7 +122,7 @@ export async function storedSize(keys: string[]) {
 
 async function proxyRangesSize(assetId: string) {
   const { _sum } = await prisma.assetProxyRange.aggregate({
-    where: { assetId },
+    where: { assetId, deletedAt: null },
     _sum: { sizeBytes: true },
   });
   return _sum.sizeBytes ?? 0n;
@@ -190,10 +190,19 @@ export async function saveProxyRange(
   try {
     return await prisma.$transaction(async (tx) => {
       const range = await tx.assetProxyRange.updateMany({
-        where: { id: rangeId, assetId: asset.id, highKey: null, mediumKey: null, lowKey: null },
+        where: {
+          id: rangeId,
+          assetId: asset.id,
+          deletedAt: null,
+          highKey: null,
+          mediumKey: null,
+          lowKey: null,
+        },
         data: { highKey: keys.high, mediumKey: keys.medium, lowKey: keys.low, sizeBytes },
       });
-      if (range.count === 0) return true;
+      if (range.count === 0) {
+        return (await tx.assetProxyRange.count({ where: { id: rangeId, deletedAt: null } })) > 0;
+      }
       const owner = await tx.asset.updateMany({
         where: { id: asset.id, deletedAt: null },
         data: { derivedSizeBytes: { increment: sizeBytes } },

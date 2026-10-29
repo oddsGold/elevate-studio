@@ -128,6 +128,7 @@ describe("sweepProcessingJobs", () => {
       resent: 1,
       unsent: 0,
       queuedInRunpod: 0,
+      purgedRanges: 0,
     });
     expect(sent).toEqual([{ assetId: asset.id, jobIds: [stale.id] }]);
     expect((await reload(stale.id)).dispatchedAt).toEqual(NOW);
@@ -313,6 +314,7 @@ describe("sweepProcessingJobs", () => {
         resent: 0,
         unsent: 0,
         queuedInRunpod: 1,
+        purgedRanges: 0,
       });
       expect(runpodCalls).toEqual([{ method: "GET", path: "/status/rp-1" }]);
       expect(await reload(job.id)).toMatchObject({ runpodJobId: "rp-1", dispatchedAt: NOW });

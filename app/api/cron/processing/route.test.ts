@@ -27,6 +27,7 @@ beforeEach(() => {
     resent: 2,
     unsent: 0,
     queuedInRunpod: 0,
+    purgedRanges: 0,
   });
 });
 
@@ -47,6 +48,7 @@ describe("GET /api/cron/processing", () => {
       resent: 2,
       unsent: 0,
       queuedInRunpod: 0,
+      purgedRanges: 0,
     });
     expect(swept).toHaveBeenCalledOnce();
   });

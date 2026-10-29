@@ -92,6 +92,7 @@ describe("listProjectAssets", () => {
       createdAt: expect.any(String),
       processing: "pending",
       sourceUrl: expect.any(String),
+      proxyRanges: [],
     });
     expect(assets[1]).toMatchObject({ kind: "image", filename: "Logo.png", processing: "done" });
 
@@ -123,6 +124,54 @@ describe("listProjectAssets", () => {
       proxyLowUrl: expect.stringContaining("proxy-low.mp4"),
     });
     expect(asset).not.toHaveProperty("proxyHighUrl");
+  });
+
+  it("lists the proxy ranges of a file with links to the ready ones", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Promo");
+    const clip = await upload(user.id, project.id, "Clip.mp4", "video/mp4");
+    const range = async (startMs: number, status: "RUNNING" | "SUCCEEDED" | "FAILED") => {
+      const ready = status === "SUCCEEDED";
+      const row = await prisma.assetProxyRange.create({
+        data: {
+          assetId: clip.assetId,
+          startMs,
+          endMs: startMs + 60_000,
+          highKey: ready ? `range-${startMs}-high.mp4` : null,
+          lowKey: ready ? `range-${startMs}-low.mp4` : null,
+        },
+      });
+      await prisma.processingJob.create({
+        data: {
+          assetId: clip.assetId,
+          projectId: project.id,
+          userId: user.id,
+          type: "PROXY_RANGE",
+          status,
+          proxyRangeId: row.id,
+        },
+      });
+      return row;
+    };
+    const failed = await range(300_000, "FAILED");
+    const ready = await range(0, "SUCCEEDED");
+    const running = await range(100_000, "RUNNING");
+
+    const [asset] = await listProjectAssets(user.id, project.id);
+
+    expect(asset.proxyRanges).toEqual([
+      {
+        id: ready.id,
+        startMs: 0,
+        endMs: 60_000,
+        status: "ready",
+        highUrl: expect.stringContaining("range-0-high.mp4"),
+        lowUrl: expect.stringContaining("range-0-low.mp4"),
+      },
+      { id: running.id, startMs: 100_000, endMs: 160_000, status: "pending" },
+      { id: failed.id, startMs: 300_000, endMs: 360_000, status: "failed" },
+    ]);
+    expect(new URL(asset.proxyRanges[0].highUrl!).searchParams.get("X-Amz-Expires")).toBe("5400");
   });
 
   it("leaves out files that are not ready or were deleted", async () => {

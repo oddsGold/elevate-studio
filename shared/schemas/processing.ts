@@ -40,7 +40,12 @@ export type JobClaim = z.infer<typeof jobClaimSchema>;
 
 export const jobHeartbeatSchema = jobClaimSchema;
 
-export const proxyRequestSchema = z.object({ mode: z.literal("full") });
+const rangeMs = z.number().int().nonnegative().max(2_147_483_647);
+
+export const proxyRequestSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("full") }),
+  z.object({ mode: z.literal("range"), inMs: rangeMs, outMs: rangeMs }),
+]);
 
 export type ProxyRequest = z.infer<typeof proxyRequestSchema>;
 

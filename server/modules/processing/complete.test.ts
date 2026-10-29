@@ -10,7 +10,9 @@ import { createProject } from "@/server/modules/projects";
 import { assetDerivedKey, deleteObjects, headObject, presignPut } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
 import { MAX_JOB_ATTEMPTS } from "./complete";
+import { CLAIM_LINK_TTL_SECONDS } from "./claim";
 import { completeProcessingJob, processingOutputKey } from "./index";
+import { PURGE_MARGIN_MS, purgeProxyRanges } from "./range";
 import { signProcessingRequest, verifyProcessingRequest } from "./signature";
 
 vi.mock("./dispatch", () => ({ dispatchJobs: vi.fn() }));
@@ -430,6 +432,57 @@ describe("completeProcessingJob", () => {
         derivedSizeBytes: 72n,
       });
       expect(await sizes(user.id, project.id)).toEqual({ project: 72n, user: 72n });
+    });
+
+    it("drops the ranges once full proxies are ready and frees their space", async () => {
+      const { user, project, asset, range, job } = await createRangeJob();
+      await putObject(proxyRangeKey(asset, range.id, "low"), 5);
+      await completeProcessingJob(job.id, { status: "succeeded", media, outputs: ["low"] });
+      const waiting = await prisma.assetProxyRange.create({
+        data: { assetId: asset.id, startMs: 0, endMs: 60_000 },
+      });
+      const waitingJob = await prisma.processingJob.create({
+        data: {
+          assetId: asset.id,
+          projectId: project.id,
+          userId: user.id,
+          type: "PROXY_RANGE",
+          proxyRangeId: waiting.id,
+        },
+      });
+      const full = await prisma.processingJob.create({
+        data: { assetId: asset.id, projectId: project.id, userId: user.id, type: "PROXY" },
+      });
+      const lowKey = assetDerivedKey(asset.ownerId, asset.projectId, asset.id, "proxy-low.mp4");
+      await putObject(lowKey, 30);
+
+      expect(
+        await completeProcessingJob(full.id, { status: "succeeded", media, outputs: ["low"] }),
+      ).toMatchObject({ status: "SUCCEEDED" });
+
+      expect(
+        await prisma.assetProxyRange.count({ where: { assetId: asset.id, deletedAt: null } }),
+      ).toBe(0);
+      expect(await headObject(proxyRangeKey(asset, range.id, "low"))).toBeNull();
+      expect(await prisma.asset.findUniqueOrThrow({ where: { id: asset.id } })).toMatchObject({
+        proxyLowKey: lowKey,
+        derivedSizeBytes: 30n,
+      });
+      expect(await sizes(user.id, project.id)).toEqual({ project: 30n, user: 30n });
+      await putObject(proxyRangeKey(asset, waiting.id, "low"), 8);
+      expect(
+        await completeProcessingJob(waitingJob.id, {
+          status: "succeeded",
+          media,
+          outputs: ["low"],
+        }),
+      ).toMatchObject({ status: "CANCELLED" });
+      expect(await sizes(user.id, project.id)).toEqual({ project: 30n, user: 30n });
+
+      const later = new Date(Date.now() + CLAIM_LINK_TTL_SECONDS * 1000 + PURGE_MARGIN_MS + 60_000);
+      expect(await purgeProxyRanges(later)).toBe(2);
+      expect(await headObject(proxyRangeKey(asset, waiting.id, "low"))).toBeNull();
+      expect(await prisma.assetProxyRange.count({ where: { assetId: asset.id } })).toBe(0);
     });
 
     it("keeps range sizes counted when other results arrive later", async () => {
