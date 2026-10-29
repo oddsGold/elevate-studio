@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  clampRange,
   isLongFile,
   audioProxyArgs,
+  networkInputArgs,
   PROXY_LEVELS,
   proxyArgs,
   proxyLevelsArgs,
@@ -144,6 +146,69 @@ describe("proxyLevelsFor", () => {
 
   it("makes every level when the size is unknown", () => {
     expect(levels()).toEqual(["high", "medium", "low"]);
+  });
+});
+
+describe("proxyLevelsArgs for a range", () => {
+  const [, , low] = PROXY_LEVELS;
+  const url = "https://r2.test/source.mov?X-Amz-Signature=1";
+
+  it("jumps to the start and stops reading at the end before opening the source", () => {
+    const args = proxyLevelsArgs(url, [{ level: low, path: "low.mp4" }], undefined, {
+      startMs: 6_235_000,
+      endMs: 6_425_500,
+    });
+    const input = args.indexOf("-i");
+    expect(args.slice(input - 4, input + 2)).toEqual([
+      "-ss",
+      "6235.000",
+      "-t",
+      "190.500",
+      "-i",
+      url,
+    ]);
+    expect(args.indexOf("-reconnect")).toBeLessThan(input);
+    expect(args).toContain("-an");
+  });
+});
+
+describe("networkInputArgs", () => {
+  it("reconnects when the source is a link and adds nothing for a local file", () => {
+    expect(networkInputArgs("https://r2.test/source.mov")).toEqual([
+      "-reconnect",
+      "1",
+      "-reconnect_on_network_error",
+      "1",
+      "-reconnect_delay_max",
+      "10",
+    ]);
+    expect(networkInputArgs("/tmp/media/source")).toEqual([]);
+  });
+});
+
+describe("clampRange", () => {
+  it("keeps the range inside the file", () => {
+    expect(clampRange({ startMs: -5_000, endMs: 10_000 }, HD)).toEqual({
+      startMs: 0,
+      endMs: 10_000,
+    });
+    expect(clampRange({ startMs: 95_000, endMs: 105_000 }, HD)).toEqual({
+      startMs: 95_000,
+      endMs: 100_000,
+    });
+  });
+
+  it("returns nothing for a range outside the file", () => {
+    expect(clampRange({ startMs: 100_000, endMs: 110_000 }, HD)).toBeNull();
+    expect(clampRange({ startMs: 5_000, endMs: 5_000 }, HD)).toBeNull();
+  });
+
+  it("trusts the range when the duration is unknown", () => {
+    const unknown = { durationSeconds: 0, hasVideo: true, hasAudio: false };
+    expect(clampRange({ startMs: 5_000, endMs: 9_000 }, unknown)).toEqual({
+      startMs: 5_000,
+      endMs: 9_000,
+    });
   });
 });
 

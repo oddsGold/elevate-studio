@@ -52,19 +52,41 @@ export const PROXY_FILES = {
 
 export type ProxyFile = keyof typeof PROXY_FILES;
 
+export const PROXY_RANGE_LEVELS = ["high", "medium", "low"] as const;
+export type ProxyRangeLevel = (typeof PROXY_RANGE_LEVELS)[number];
+
+export const PROXY_RANGE_FIELDS = {
+  high: "highKey",
+  medium: "mediumKey",
+  low: "lowKey",
+} as const satisfies Record<ProxyRangeLevel, string>;
+
+export const proxyRangeKey = (
+  asset: Pick<Asset, "id" | "projectId" | "ownerId">,
+  rangeId: string,
+  level: ProxyRangeLevel,
+) =>
+  assetDerivedKey(asset.ownerId, asset.projectId, asset.id, `proxy-range-${rangeId}-${level}.mp4`);
+
+export const proxyRangeKeys = (
+  asset: Pick<Asset, "id" | "projectId" | "ownerId">,
+  rangeId: string,
+) => PROXY_RANGE_LEVELS.map((level) => proxyRangeKey(asset, rangeId, level));
+
 const derivedKeysOf = (asset: Pick<Asset, DerivedField>) =>
   DERIVED_FIELDS.map((field) => asset[field]).filter((key): key is string => !!key);
 
 const derivedKey = (asset: Asset, kind: DerivedKind) =>
   assetDerivedKey(asset.ownerId, asset.projectId, asset.id, DERIVED_FILES[kind].name);
 
-export const assetFileKeys = (asset: Asset) => [
+export const assetFileKeys = (asset: Asset, rangeIds: string[] = []) => [
   asset.sourceKey,
   ...derivedKeysOf(asset),
   ...DERIVED_KINDS.map((kind) => derivedKey(asset, kind)),
   ...[...Object.values(PROCESSED_FILES), ...Object.values(PROXY_FILES)].map(({ name }) =>
     assetDerivedKey(asset.ownerId, asset.projectId, asset.id, name),
   ),
+  ...rangeIds.flatMap((rangeId) => proxyRangeKeys(asset, rangeId)),
 ];
 
 async function discard(key: string) {
@@ -93,9 +115,17 @@ function refuseWhenServerMakesProxies() {
   }
 }
 
-async function storedSize(keys: string[]) {
+export async function storedSize(keys: string[]) {
   const heads = await Promise.all(keys.map((key) => headObject(key)));
   return heads.reduce((sum, head) => sum + BigInt(head?.size ?? 0), 0n);
+}
+
+async function proxyRangesSize(assetId: string) {
+  const { _sum } = await prisma.assetProxyRange.aggregate({
+    where: { assetId, deletedAt: null },
+    _sum: { sizeBytes: true },
+  });
+  return _sum.sizeBytes ?? 0n;
 }
 
 type MediaFields = Partial<Pick<Asset, "durationMs" | "width" | "height">>;
@@ -117,7 +147,9 @@ export async function saveDerivedKeys(
     if (!current) return null;
 
     const before = current;
-    const total = await storedSize(derivedKeysOf({ ...before, ...keys }));
+    const total =
+      (await storedSize(derivedKeysOf({ ...before, ...keys }))) +
+      (await proxyRangesSize(before.id));
     const delta = total - before.derivedSizeBytes;
     const saved = await prisma.$transaction(async (tx) => {
       const { count } = await tx.asset.updateMany({
@@ -145,6 +177,53 @@ export async function saveDerivedKeys(
     if (saved) return prisma.asset.findUniqueOrThrow({ where: { id: before.id } });
   }
   throw conflict("File was changed at the same time, try again", { code: "ASSET_CHANGED" });
+}
+
+class AssetGone extends Error {}
+
+export async function saveProxyRange(
+  asset: Asset,
+  rangeId: string,
+  keys: Record<ProxyRangeLevel, string | null>,
+) {
+  const sizeBytes = await storedSize(Object.values(keys).filter((key): key is string => !!key));
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const range = await tx.assetProxyRange.updateMany({
+        where: {
+          id: rangeId,
+          assetId: asset.id,
+          deletedAt: null,
+          highKey: null,
+          mediumKey: null,
+          lowKey: null,
+        },
+        data: { highKey: keys.high, mediumKey: keys.medium, lowKey: keys.low, sizeBytes },
+      });
+      if (range.count === 0) {
+        return (await tx.assetProxyRange.count({ where: { id: rangeId, deletedAt: null } })) > 0;
+      }
+      const owner = await tx.asset.updateMany({
+        where: { id: asset.id, deletedAt: null },
+        data: { derivedSizeBytes: { increment: sizeBytes } },
+      });
+      if (owner.count === 0) throw new AssetGone();
+      if (sizeBytes !== 0n) {
+        await tx.project.update({
+          where: { id: asset.projectId },
+          data: { sizeBytes: { increment: sizeBytes } },
+        });
+        await tx.user.update({
+          where: { id: asset.ownerId },
+          data: { storageUsedBytes: { increment: sizeBytes } },
+        });
+      }
+      return true;
+    });
+  } catch (err) {
+    if (err instanceof AssetGone) return false;
+    throw err;
+  }
 }
 
 export async function presignDerived(

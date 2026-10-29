@@ -1,7 +1,7 @@
 import "server-only";
 import { prisma } from "@/server/db";
 import { notFound } from "@/server/http/errors";
-import { assetsProcessing } from "@/server/modules/processing";
+import { assetsProcessing, proxyRangeStatus } from "@/server/modules/processing";
 import { requireOwnedProject } from "@/server/modules/projects";
 import { DERIVED_MEDIA_CACHE_CONTROL, deleteObjects, presignGet } from "@/server/storage";
 import { assetTagsSchema } from "@/shared/schemas/asset";
@@ -34,6 +34,20 @@ export async function listProjectAssets(userId: string, projectId: string) {
   const signedAt = assetLinkSignedAt();
   const sign = (key: string) => signedMediaUrl(key, signedAt);
   const processing = await assetsProcessing(assets);
+  const ranges = await prisma.assetProxyRange.findMany({
+    where: { assetId: { in: assets.map((asset) => asset.id) }, deletedAt: null },
+    orderBy: [{ startMs: "asc" }, { id: "asc" }],
+    include: { job: { select: { status: true } } },
+  });
+  const signRange = async (range: (typeof ranges)[number]) => ({
+    id: range.id,
+    startMs: range.startMs,
+    endMs: range.endMs,
+    status: proxyRangeStatus(range),
+    ...(range.highKey ? { highUrl: await sign(range.highKey) } : {}),
+    ...(range.mediumKey ? { mediumUrl: await sign(range.mediumKey) } : {}),
+    ...(range.lowKey ? { lowUrl: await sign(range.lowKey) } : {}),
+  });
   return Promise.all(
     assets.map(async (asset) => {
       const dto = toEditorAssetDTO(asset);
@@ -48,6 +62,9 @@ export async function listProjectAssets(userId: string, projectId: string) {
         ...(asset.audioProxyKey ? { audioProxyUrl: await sign(asset.audioProxyKey) } : {}),
         ...(asset.thumbKey ? { thumbUrl: await sign(asset.thumbKey) } : {}),
         ...(asset.waveformKey ? { waveformUrl: await sign(asset.waveformKey) } : {}),
+        proxyRanges: await Promise.all(
+          ranges.filter((range) => range.assetId === asset.id).map(signRange),
+        ),
       };
     }),
   );
@@ -81,7 +98,16 @@ export async function deleteProjectAsset(userId: string, projectId: string, asse
   if (!deleted) throw notFound("Asset");
 
   try {
-    await deleteObjects(assetFileKeys(deleted));
+    const ranges = await prisma.assetProxyRange.findMany({
+      where: { assetId: deleted.id },
+      select: { id: true },
+    });
+    await deleteObjects(
+      assetFileKeys(
+        deleted,
+        ranges.map((range) => range.id),
+      ),
+    );
   } catch (err) {
     console.error(`Failed to delete files of asset ${deleted.id}:`, err);
   }

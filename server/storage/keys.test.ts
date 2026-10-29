@@ -36,6 +36,14 @@ describe("storage keys", () => {
     expect(assetDerivedKey("user_1", "proj1", "asset1", "proxy.mp4")).toBe(
       "u/user_1/p/proj1/assets/asset1/proxy.mp4",
     );
+    expect(
+      assetDerivedKey(
+        "user_1",
+        "proj1",
+        "asset1",
+        "proxy-range-cmvqb7dsy000ee0jva5z47312-medium.mp4",
+      ),
+    ).toBe("u/user_1/p/proj1/assets/asset1/proxy-range-cmvqb7dsy000ee0jva5z47312-medium.mp4");
     expect(projectDataKey("user_1", "proj1", 7, "k3x9")).toBe("u/user_1/p/proj1/data/7-k3x9.json");
   });
 
@@ -47,7 +55,14 @@ describe("storage keys", () => {
   });
 
   it("rejects unsafe derived names and the source name", () => {
-    for (const bad of ["../proxy.mp4", "proxy", "Proxy.mp4", "a/b.mp4", "source.mp4"]) {
+    for (const bad of [
+      "../proxy.mp4",
+      "proxy",
+      "Proxy.mp4",
+      "a/b.mp4",
+      "source.mp4",
+      `${"x".repeat(65)}.mp4`,
+    ]) {
       expect(() => assetDerivedKey("u1", "p1", "a1", bad)).toThrow();
     }
   });

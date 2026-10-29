@@ -6,16 +6,22 @@ import {
   type DerivedField,
   PROCESSED_FILES,
   PROXY_FILES,
+  PROXY_RANGE_LEVELS,
+  type ProxyRangeLevel,
+  proxyRangeKey,
+  proxyRangeKeys,
   saveDerivedKey,
   saveDerivedKeys,
+  saveProxyRange,
 } from "@/server/modules/assets/derived";
-import { assetDerivedKey, headObject } from "@/server/storage";
+import { assetDerivedKey, deleteObjects, headObject } from "@/server/storage";
 import {
   jobCompleteSchema,
   type MediaSummary,
   PROXY_OUTPUTS,
   type ProxyOutput,
 } from "@/shared/schemas/processing";
+import { dropProxyRanges } from "./range";
 
 export const PROCESSING_OUTPUTS: Partial<
   Record<ProcessingJobType, (typeof PROCESSED_FILES)[keyof typeof PROCESSED_FILES]>
@@ -44,10 +50,11 @@ async function finishJob(
     where: { id, status: { in: [...ACTIVE] } },
     data: { ...data, finishedAt: new Date() },
   });
-  return prisma.processingJob.findUniqueOrThrow({
+  const job = await prisma.processingJob.findUnique({
     where: { id },
     select: { id: true, status: true },
   });
+  return job ?? { id, status: data.status };
 }
 
 async function retryJob(id: string, error: string) {
@@ -68,6 +75,12 @@ const mediaFields = (media: MediaSummary | undefined) =>
     ? { durationMs: media.durationMs, width: media.width ?? null, height: media.height ?? null }
     : {};
 
+async function requireUploaded(key: string, output: ProxyOutput) {
+  if (!(await headObject(key))) {
+    throw unprocessable("Job result was not uploaded", { code: "OUTPUT_MISSING", output });
+  }
+}
+
 async function completeProxyJob(
   job: { id: string; asset: Asset },
   outputs: ProxyOutput[],
@@ -81,13 +94,53 @@ async function completeProxyJob(
   for (const name of PROXY_OUTPUTS) {
     const file = PROXY_FILES[name];
     const key = assetDerivedKey(asset.ownerId, asset.projectId, asset.id, file.name);
-    if (outputs.includes(name) && !(await headObject(key))) {
-      throw unprocessable("Job result was not uploaded", { code: "OUTPUT_MISSING", output: name });
-    }
+    if (outputs.includes(name)) await requireUploaded(key, name);
     keys[file.field] = outputs.includes(name) ? key : null;
   }
   const saved = await saveDerivedKeys(asset, keys, mediaFields(media));
   if (!saved) return finishJob(job.id, { status: "CANCELLED" });
+  const finished = await finishJob(job.id, { status: "SUCCEEDED", error: null });
+  await dropProxyRanges(asset);
+  return finished;
+}
+
+async function completeRangeJob(
+  job: { id: string; asset: Asset; proxyRangeId: string | null },
+  outputs: ProxyOutput[],
+  media: MediaSummary | undefined,
+) {
+  const { asset, proxyRangeId } = job;
+  if (!proxyRangeId) return finishJob(job.id, { status: "CANCELLED" });
+  if (!outputs.some((name) => name !== "audio")) {
+    throw unprocessable("Proxy job made no video", { code: "OUTPUT_MISSING" });
+  }
+  const keys = {} as Record<ProxyRangeLevel, string | null>;
+  for (const level of PROXY_RANGE_LEVELS) {
+    const key = proxyRangeKey(asset, proxyRangeId, level);
+    if (outputs.includes(level)) await requireUploaded(key, level);
+    keys[level] = outputs.includes(level) ? key : null;
+  }
+  const audioKey = assetDerivedKey(
+    asset.ownerId,
+    asset.projectId,
+    asset.id,
+    PROXY_FILES.audio.name,
+  );
+  if (outputs.includes("audio")) await requireUploaded(audioKey, "audio");
+
+  if (!(await saveProxyRange(asset, proxyRangeId, keys))) {
+    await deleteObjects(proxyRangeKeys(asset, proxyRangeId));
+    return finishJob(job.id, { status: "CANCELLED" });
+  }
+  const current = await prisma.asset.findFirst({ where: { id: asset.id, deletedAt: null } });
+  if (current) {
+    const audio =
+      outputs.includes("audio") && !current.audioProxyKey ? { audioProxyKey: audioKey } : {};
+    const known = current.durationMs ? {} : mediaFields(media);
+    if (Object.keys(audio).length > 0 || Object.keys(known).length > 0) {
+      await saveDerivedKeys(current, audio, known);
+    }
+  }
   return finishJob(job.id, { status: "SUCCEEDED", error: null });
 }
 
@@ -112,7 +165,10 @@ export async function completeProcessingJob(jobId: string, input: unknown) {
   if (result.status === "deferred" && job.type !== "PROXY") {
     throw unprocessable("Only proxy jobs can be deferred", { code: "JOB_TYPE_UNSUPPORTED" });
   }
-  if (asset.deletedAt) return finishJob(job.id, { status: "CANCELLED" });
+  if (asset.deletedAt) {
+    if (job.proxyRangeId) await deleteObjects(proxyRangeKeys(asset, job.proxyRangeId));
+    return finishJob(job.id, { status: "CANCELLED" });
+  }
 
   if (result.status === "deferred") {
     await prisma.asset.updateMany({
@@ -122,6 +178,9 @@ export async function completeProcessingJob(jobId: string, input: unknown) {
     return finishJob(job.id, { status: "DEFERRED", error: null });
   }
   if (job.type === "PROXY") return completeProxyJob(job, result.outputs ?? [], result.media);
+  if (job.type === "PROXY_RANGE") {
+    return completeRangeJob(job, result.outputs ?? [], result.media);
+  }
 
   const output = PROCESSING_OUTPUTS[job.type];
   if (!output) {

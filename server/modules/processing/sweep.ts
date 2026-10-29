@@ -2,7 +2,8 @@ import "server-only";
 import { prisma } from "@/server/db";
 import type { ProcessingJobStatus } from "@/server/generated/prisma/client";
 import { MAX_JOB_ATTEMPTS } from "./complete";
-import { type DispatchedJob, dispatchJobs, mediaWorkerConfigured } from "./dispatch";
+import { type DispatchedJob, dispatchJobs, mediaWorkerConfigured, runsOnRunpod } from "./dispatch";
+import { purgeProxyRanges } from "./range";
 import { cancelRunpodJob, runpodConfigured, runpodJobAlive } from "./runpod";
 
 export const REDISPATCH_AFTER_MS = 2 * 60_000;
@@ -16,7 +17,7 @@ const STOPPED_RESPONDING = "Media worker stopped responding";
 type WaitingJob = DispatchedJob & { runpodJobId: string | null };
 
 async function stillInRunpod(job: WaitingJob) {
-  if (job.type !== "PROXY" || !job.runpodJobId) return false;
+  if (!runsOnRunpod(job.type) || !job.runpodJobId) return false;
   try {
     return await runpodJobAlive(job.runpodJobId);
   } catch (err) {
@@ -96,6 +97,7 @@ export async function sweepProcessingJobs(now = new Date()) {
   const alive = await Promise.all(waiting.map(stillInRunpod));
   const due = waiting.filter((_, i) => !alive[i]);
   const sent = await dispatchJobs(due);
+  const purgedRanges = await purgeProxyRanges(now);
 
   return {
     enabled: true,
@@ -105,5 +107,6 @@ export async function sweepProcessingJobs(now = new Date()) {
     resent: sent.length,
     unsent: due.length - sent.length,
     queuedInRunpod: waiting.length - due.length,
+    purgedRanges,
   } as const;
 }

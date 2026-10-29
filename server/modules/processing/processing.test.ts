@@ -289,6 +289,41 @@ describe("processingState", () => {
 });
 
 describe("assetsProcessing", () => {
+  it("waits while a range of the file is being made, but not for failed ranges", async () => {
+    useRunpod();
+    const video = await createAsset("VIDEO");
+    const range = await prisma.assetProxyRange.create({
+      data: { assetId: video.id, startMs: 0, endMs: 60_000 },
+    });
+    const job = await prisma.processingJob.create({
+      data: {
+        assetId: video.id,
+        projectId: video.projectId,
+        userId: video.ownerId,
+        type: "PROXY_RANGE",
+        status: "RUNNING",
+        proxyRangeId: range.id,
+      },
+    });
+    const later = await prisma.assetProxyRange.create({
+      data: { assetId: video.id, startMs: 100_000, endMs: 160_000, lowKey: "range-low.mp4" },
+    });
+    await prisma.processingJob.create({
+      data: {
+        assetId: video.id,
+        projectId: video.projectId,
+        userId: video.ownerId,
+        type: "PROXY_RANGE",
+        status: "SUCCEEDED",
+        proxyRangeId: later.id,
+      },
+    });
+
+    expect((await assetsProcessing([video])).get(video.id)).toBe("pending");
+    await prisma.processingJob.update({ where: { id: job.id }, data: { status: "FAILED" } });
+    expect((await assetsProcessing([video])).get(video.id)).toBe("done");
+  });
+
   it("looks only at the latest job of each type", async () => {
     const video = await createAsset("VIDEO");
     const image = await createAsset("IMAGE");
@@ -444,7 +479,7 @@ describe("requestProjectAssetProxies", () => {
 
     expect(
       await requestProjectAssetProxies(asset.ownerId, asset.projectId, asset.id, full),
-    ).toEqual({ id: asset.id, processing: "pending" });
+    ).toEqual({ asset: { id: asset.id, processing: "pending" } });
 
     const jobs = await prisma.processingJob.findMany({
       where: { assetId: asset.id, status: "QUEUED" },
@@ -479,7 +514,42 @@ describe("requestProjectAssetProxies", () => {
 
     expect(
       await requestProjectAssetProxies(asset.ownerId, asset.projectId, asset.id, full),
-    ).toEqual({ id: asset.id, processing: "done" });
+    ).toEqual({ asset: { id: asset.id, processing: "done" } });
+    expect(await jobsOf(asset.id)).toEqual([]);
+  });
+
+  it("queues a range and answers with it", async () => {
+    useRunpod();
+    const asset = await createAsset("VIDEO");
+    await prisma.asset.update({ where: { id: asset.id }, data: { durationMs: 3_600_000 } });
+    const range = { mode: "range", inMs: 600_000, outMs: 780_000 };
+
+    const first = await requestProjectAssetProxies(asset.ownerId, asset.projectId, asset.id, range);
+    expect(first).toEqual({
+      asset: { id: asset.id, processing: "pending" },
+      proxyRange: { id: expect.any(String), startMs: 595_000, endMs: 785_000, status: "pending" },
+    });
+    expect(
+      await requestProjectAssetProxies(asset.ownerId, asset.projectId, asset.id, range),
+    ).toEqual(first);
+    expect(await jobsOf(asset.id)).toEqual([
+      expect.objectContaining({ type: "PROXY_RANGE", status: "QUEUED" }),
+    ]);
+    expect(dispatched).toHaveBeenCalledOnce();
+  });
+
+  it("answers without a range when the video already has full proxies", async () => {
+    useRunpod();
+    const asset = await createAsset("VIDEO");
+    await prisma.asset.update({ where: { id: asset.id }, data: { proxyLowKey: "proxy-low.mp4" } });
+
+    expect(
+      await requestProjectAssetProxies(asset.ownerId, asset.projectId, asset.id, {
+        mode: "range",
+        inMs: 0,
+        outMs: 10_000,
+      }),
+    ).toEqual({ asset: { id: asset.id, processing: "done" }, proxyRange: null });
     expect(await jobsOf(asset.id)).toEqual([]);
   });
 
@@ -500,6 +570,16 @@ describe("requestProjectAssetProxies", () => {
     });
     await expect(request(video, {})).rejects.toBeInstanceOf(ZodError);
     await expect(request(video, { mode: "range" })).rejects.toBeInstanceOf(ZodError);
+    await expect(request(video, { mode: "range", inMs: -1, outMs: 10 })).rejects.toBeInstanceOf(
+      ZodError,
+    );
+    await expect(request(video, { mode: "range", inMs: 0.5, outMs: 10 })).rejects.toBeInstanceOf(
+      ZodError,
+    );
+    await expect(request(audio, { mode: "range", inMs: 0, outMs: 10_000 })).rejects.toMatchObject({
+      status: 400,
+      details: { code: "NOT_A_VIDEO" },
+    });
     expect(await jobsOf(video.id)).toEqual([]);
   });
 

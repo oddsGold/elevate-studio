@@ -51,6 +51,12 @@ function setup(
       levels: { high: "/w/high.mp4", medium: "/w/medium.mp4", low: "/w/low.mp4" },
       audio: "/w/audio.m4a" as string | undefined,
     })),
+    makeRangeProxyLevels: vi.fn<JobTools["makeRangeProxyLevels"]>(async () => ({
+      high: "/w/range-high.mp4",
+      medium: "/w/range-medium.mp4",
+      low: "/w/range-low.mp4",
+    })),
+    makeAudioProxy: vi.fn<JobTools["makeAudioProxy"]>(async () => "/w/audio.m4a"),
     upload: vi.fn<JobTools["upload"]>(async () => undefined),
     uploadFile: vi.fn<JobTools["uploadFile"]>(async () => 1),
   } satisfies JobTools;
@@ -63,6 +69,27 @@ const proxyJob = (full = false): ClaimedJob => ({
   full,
   uploads: PROXY_UPLOADS,
 });
+
+const rangeJob = (startMs: number, endMs: number, audio = false): ClaimedJob => ({
+  id: "r1",
+  type: "PROXY_RANGE",
+  startMs,
+  endMs,
+  uploads: {
+    high: upload("range-high"),
+    medium: upload("range-medium"),
+    low: upload("range-low"),
+    ...(audio ? { audio: PROXY_UPLOADS.audio } : {}),
+  },
+});
+
+const LONG_4K: MediaInfo = {
+  durationSeconds: 4 * 3600,
+  hasVideo: true,
+  hasAudio: true,
+  width: 3840,
+  height: 2160,
+};
 
 afterEach(() => {
   vi.useRealTimers();
@@ -266,6 +293,105 @@ describe("runJobs", () => {
 
     expect(tools.platform.heartbeat).toHaveBeenCalledTimes(2);
     expect(tools.platform.heartbeat).toHaveBeenCalledWith(["p1"]);
+  });
+
+  it("makes the proxies of a range from the link without downloading the file", async () => {
+    const { tools, completed } = setup([rangeJob(6_235_000, 6_425_000)], { remote: LONG_4K });
+
+    const report = await runJobs(["r1"], tools);
+
+    expect(tools.download).not.toHaveBeenCalled();
+    expect(tools.makeRangeProxyLevels).toHaveBeenCalledWith(
+      SOURCE,
+      LONG_4K,
+      expect.any(String),
+      { startMs: 6_235_000, endMs: 6_425_000 },
+      "range-r1",
+    );
+    expect(tools.makeAudioProxy).not.toHaveBeenCalled();
+    expect(tools.uploadFile.mock.calls).toEqual([
+      ["https://r2.test/range-high", "video/mp4", "/w/range-high.mp4"],
+      ["https://r2.test/range-medium", "video/mp4", "/w/range-medium.mp4"],
+      ["https://r2.test/range-low", "video/mp4", "/w/range-low.mp4"],
+    ]);
+    expect(completed).toEqual([
+      [
+        "r1",
+        {
+          status: "succeeded",
+          media: { durationMs: 14_400_000, width: 3840, height: 2160 },
+          outputs: ["high", "medium", "low"],
+        },
+      ],
+    ]);
+    expect(report.results).toEqual({ PROXY_RANGE: "succeeded" });
+  });
+
+  it("also makes the audio copy of the whole file when it is asked for", async () => {
+    const { tools, completed } = setup([rangeJob(0, 60_000, true)], { remote: LONG_4K });
+
+    await runJobs(["r1"], tools);
+
+    expect(tools.makeAudioProxy).toHaveBeenCalledWith(SOURCE, LONG_4K, expect.any(String));
+    expect(tools.uploadFile.mock.calls.at(-1)).toEqual([
+      "https://r2.test/audio",
+      "audio/mp4",
+      "/w/audio.m4a",
+    ]);
+    expect(completed[0][1]).toMatchObject({ outputs: ["high", "medium", "low", "audio"] });
+  });
+
+  it("skips the audio copy of a file without sound", async () => {
+    const silent = { ...LONG_4K, hasAudio: false };
+    const { tools, completed } = setup([rangeJob(0, 60_000, true)], { remote: silent });
+
+    await runJobs(["r1"], tools);
+
+    expect(tools.makeAudioProxy).not.toHaveBeenCalled();
+    expect(completed[0][1]).toMatchObject({ outputs: ["high", "medium", "low"] });
+  });
+
+  it("cuts a range that runs past the end of the file", async () => {
+    const { tools } = setup([rangeJob(50_000, 70_000)], { remote: SHORT });
+
+    await runJobs(["r1"], tools);
+
+    expect(tools.makeRangeProxyLevels.mock.calls[0][3]).toEqual({ startMs: 50_000, endMs: 55_000 });
+  });
+
+  it("fails a range outside the file", async () => {
+    const { tools, completed } = setup([rangeJob(60_000, 90_000)], { remote: SHORT });
+
+    await runJobs(["r1"], tools);
+
+    expect(tools.makeRangeProxyLevels).not.toHaveBeenCalled();
+    expect(completed).toEqual([["r1", { status: "failed", error: "Range is outside the file" }]]);
+  });
+
+  it("fails a range when the link can't be probed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const { tools, completed } = setup([rangeJob(0, 10_000)], { remote: new Error("403") });
+
+    await runJobs(["r1"], tools);
+
+    expect(tools.download).not.toHaveBeenCalled();
+    expect(completed).toEqual([["r1", { status: "failed", error: "403" }]]);
+  });
+
+  it("makes a range from the link and thumbnails from one download", async () => {
+    const { tools, completed } = setup(
+      [{ id: "t1", type: "THUMBNAIL", upload: upload("thumb") }, rangeJob(0, 10_000)],
+      { remote: SHORT },
+    );
+
+    await runJobs(["t1", "r1"], tools);
+
+    expect(tools.download).toHaveBeenCalledTimes(1);
+    expect(tools.makeRangeProxyLevels.mock.calls[0][0]).toBe(SOURCE);
+    expect(completed.map(([id, result]) => [id, result.status])).toEqual([
+      ["r1", "succeeded"],
+      ["t1", "succeeded"],
+    ]);
   });
 
   it("does nothing when there is nothing to claim", async () => {

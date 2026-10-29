@@ -8,6 +8,7 @@ import { POST as completeDerived } from "./[id]/assets/[assetId]/derived/complet
 import { POST as presignDerived } from "./[id]/assets/[assetId]/derived/presign/route";
 import { PATCH as patchAssetMeta } from "./[id]/assets/[assetId]/meta/route";
 import { POST as processAsset } from "./[id]/assets/[assetId]/process/route";
+import { DELETE as deleteProxyRange } from "./[id]/assets/[assetId]/proxies/[rangeId]/route";
 import { POST as requestProxies } from "./[id]/assets/[assetId]/proxies/route";
 import { DELETE as deleteAsset } from "./[id]/assets/[assetId]/route";
 import { GET as listAssets } from "./[id]/assets/route";
@@ -89,6 +90,9 @@ describe("editor projects API", () => {
         }),
         { params: Promise.resolve({ id: "x", assetId: "y" }) },
       ),
+      deleteProxyRange(request("/api/editor/projects/x/assets/y/proxies/z", { method: "DELETE" }), {
+        params: Promise.resolve({ id: "x", assetId: "y", rangeId: "z" }),
+      }),
       patchProject(request("/api/editor/projects/x", { method: "PATCH", body: {} }), withId("x")),
       presignData(request("/api/editor/projects/x/data/presign", { method: "POST" }), withId("x")),
       completeData(
@@ -282,6 +286,10 @@ describe("editor projects API", () => {
       params,
     );
     expect(missing.status).toBe(404);
+    const missingRange = await deleteProxyRange(request(`${path}/missing`, { method: "DELETE" }), {
+      params: Promise.resolve({ id: project.id, assetId: "missing", rangeId: "missing" }),
+    });
+    expect(missingRange.status).toBe(404);
   });
 
   it("answers 400 for an invalid derived file request and 404 for a missing file", async () => {

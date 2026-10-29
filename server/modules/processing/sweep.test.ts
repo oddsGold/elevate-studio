@@ -128,6 +128,7 @@ describe("sweepProcessingJobs", () => {
       resent: 1,
       unsent: 0,
       queuedInRunpod: 0,
+      purgedRanges: 0,
     });
     expect(sent).toEqual([{ assetId: asset.id, jobIds: [stale.id] }]);
     expect((await reload(stale.id)).dispatchedAt).toEqual(NOW);
@@ -313,6 +314,7 @@ describe("sweepProcessingJobs", () => {
         resent: 0,
         unsent: 0,
         queuedInRunpod: 1,
+        purgedRanges: 0,
       });
       expect(runpodCalls).toEqual([{ method: "GET", path: "/status/rp-1" }]);
       expect(await reload(job.id)).toMatchObject({ runpodJobId: "rp-1", dispatchedAt: NOW });
@@ -339,6 +341,27 @@ describe("sweepProcessingJobs", () => {
         ]),
       );
       expect((await reload(lost.id)).runpodJobId).toBe("rp-new");
+      expect(sent).toEqual([]);
+    });
+
+    it("watches range proxy jobs in Runpod the same way", async () => {
+      const asset = await createAsset();
+      const held = await createJob(asset, {
+        type: "PROXY_RANGE",
+        dispatchedAt: ago(REDISPATCH_AFTER_MS + MINUTE),
+        runpodJobId: "rp-1",
+      });
+      const lost = await createJob(asset, {
+        type: "PROXY_RANGE",
+        dispatchedAt: ago(REDISPATCH_AFTER_MS + MINUTE),
+        runpodJobId: "rp-2",
+      });
+      runpodStatus["rp-1"] = "IN_PROGRESS";
+
+      expect(await sweepProcessingJobs(NOW)).toMatchObject({ resent: 1, queuedInRunpod: 1 });
+      const runs = runpodCalls.filter((call) => call.path === "/run");
+      expect(runs.map((call) => call.body)).toEqual([{ input: { jobIds: [lost.id] } }]);
+      expect((await reload(held.id)).runpodJobId).toBe("rp-1");
       expect(sent).toEqual([]);
     });
 

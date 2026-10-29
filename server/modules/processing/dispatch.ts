@@ -1,7 +1,7 @@
 import "server-only";
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
-import type { ProcessingJob } from "@/server/generated/prisma/client";
+import type { ProcessingJob, ProcessingJobType } from "@/server/generated/prisma/client";
 import { runpodConfigured, startRunpodJob } from "./runpod";
 import { SIGNATURE_HEADER, signProcessingRequest, TIMESTAMP_HEADER } from "./signature";
 
@@ -9,6 +9,10 @@ export type DispatchedJob = Pick<ProcessingJob, "id" | "assetId" | "type">;
 
 export const DISPATCH_TIMEOUT_MS = 5_000;
 export const MAX_JOBS_PER_DISPATCH = 10;
+
+const RUNPOD_JOB_TYPES: ProcessingJobType[] = ["PROXY", "PROXY_RANGE"];
+
+export const runsOnRunpod = (type: ProcessingJobType) => RUNPOD_JOB_TYPES.includes(type);
 
 export function mediaWorkerConfigured() {
   return Boolean(env.MEDIA_WORKER_URL && env.PROCESSING_HMAC_SECRET);
@@ -86,8 +90,8 @@ async function dispatchToWorker(jobs: DispatchedJob[]): Promise<string[]> {
 }
 
 export async function dispatchJobs(jobs: DispatchedJob[]): Promise<string[]> {
-  const proxies = jobs.filter((job) => job.type === "PROXY");
-  const rest = jobs.filter((job) => job.type !== "PROXY");
+  const proxies = jobs.filter((job) => runsOnRunpod(job.type));
+  const rest = jobs.filter((job) => !runsOnRunpod(job.type));
   const [runpod, worker] = await Promise.all([dispatchToRunpod(proxies), dispatchToWorker(rest)]);
   return [...runpod, ...worker];
 }

@@ -155,12 +155,100 @@ describe("claimProcessingJobs", () => {
       },
     ]);
     const [job] = claim.jobs;
-    if (!("uploads" in job)) throw new Error("Expected proxy upload links");
+    if (job.type !== "PROXY") throw new Error("Expected proxy upload links");
     expect(new URL(job.uploads.high.url).pathname).toContain(`/assets/${asset.id}/proxy-high.mp4`);
     expect(new URL(job.uploads.audio.url).pathname).toContain(`/assets/${asset.id}/audio.m4a`);
     expect(await jobOf(proxy.id)).toMatchObject({
       status: "RUNNING",
       heartbeatAt: expect.any(Date),
+    });
+  });
+
+  describe("proxy range jobs", () => {
+    async function createRangeJob(asset: { id: string; projectId: string; ownerId: string }) {
+      const range = await prisma.assetProxyRange.create({
+        data: { assetId: asset.id, startMs: 6_235_000, endMs: 6_425_000 },
+      });
+      const job = await prisma.processingJob.create({
+        data: {
+          assetId: asset.id,
+          projectId: asset.projectId,
+          userId: asset.ownerId,
+          type: "PROXY_RANGE",
+          proxyRangeId: range.id,
+        },
+      });
+      return { range, job };
+    }
+
+    const rangeJob = (claim: Awaited<ReturnType<typeof claimProcessingJobs>>) => {
+      const [job] = claim.jobs;
+      if (job.type !== "PROXY_RANGE") throw new Error("Expected a range job");
+      return job;
+    };
+
+    it("gives the range and a link for every level of it plus the audio copy", async () => {
+      const { asset } = await createAsset();
+      const { range, job } = await createRangeJob(asset);
+
+      const claimed = rangeJob(await claimProcessingJobs({ jobIds: [job.id] }));
+
+      expect(claimed).toEqual({
+        id: job.id,
+        type: "PROXY_RANGE",
+        startMs: 6_235_000,
+        endMs: 6_425_000,
+        uploads: {
+          high: { url: expect.any(String), contentType: "video/mp4" },
+          medium: { url: expect.any(String), contentType: "video/mp4" },
+          low: { url: expect.any(String), contentType: "video/mp4" },
+          audio: { url: expect.any(String), contentType: "audio/mp4" },
+        },
+      });
+      expect(new URL(claimed.uploads.low.url).pathname).toContain(
+        `/assets/${asset.id}/proxy-range-${range.id}-low.mp4`,
+      );
+      expect(new URL(claimed.uploads.audio!.url).pathname).toContain(
+        `/assets/${asset.id}/audio.m4a`,
+      );
+      expect(await jobOf(job.id)).toMatchObject({ status: "RUNNING", attempts: 1 });
+    });
+
+    it("asks only the oldest range job for the audio copy and none once it exists", async () => {
+      const { asset } = await createAsset();
+      const first = await createRangeJob(asset);
+      const second = await createRangeJob(asset);
+
+      expect(rangeJob(await claimProcessingJobs({ jobIds: [second.job.id] })).uploads.audio).toBe(
+        undefined,
+      );
+      expect(
+        rangeJob(await claimProcessingJobs({ jobIds: [first.job.id] })).uploads.audio,
+      ).toBeDefined();
+
+      await prisma.asset.update({ where: { id: asset.id }, data: { audioProxyKey: "audio.m4a" } });
+      const third = await createRangeJob(asset);
+      expect(rangeJob(await claimProcessingJobs({ jobIds: [third.job.id] })).uploads.audio).toBe(
+        undefined,
+      );
+    });
+
+    it("leaves the audio copy to full proxies that are being made", async () => {
+      const { asset } = await createAsset();
+      await prisma.processingJob.create({
+        data: {
+          assetId: asset.id,
+          projectId: asset.projectId,
+          userId: asset.ownerId,
+          type: "PROXY",
+          status: "RUNNING",
+        },
+      });
+      const { job } = await createRangeJob(asset);
+
+      expect(rangeJob(await claimProcessingJobs({ jobIds: [job.id] })).uploads.audio).toBe(
+        undefined,
+      );
     });
   });
 

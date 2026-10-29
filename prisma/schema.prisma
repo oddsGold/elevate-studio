@@ -223,13 +223,13 @@ enum AssetStatus {
 }
 
 model Asset {
-  id               String          @id @default(cuid())
+  id               String            @id @default(cuid())
   projectId        String
-  project          Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project          Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
   ownerId          String
-  owner            User            @relation("AssetOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  owner            User              @relation("AssetOwner", fields: [ownerId], references: [id], onDelete: Cascade)
   uploadedById     String
-  uploadedBy       User            @relation("AssetUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
+  uploadedBy       User              @relation("AssetUploader", fields: [uploadedById], references: [id], onDelete: Cascade)
   kind             AssetKind
   originalName     String
   mimeType         String
@@ -242,17 +242,18 @@ model Asset {
   audioProxyKey    String?
   thumbKey         String?
   waveformKey      String?
-  derivedSizeBytes BigInt          @default(0)
+  derivedSizeBytes BigInt            @default(0)
   durationMs       Int?
   width            Int?
   height           Int?
-  status           AssetStatus     @default(UPLOADING)
-  tags             String[]        @default([])
+  status           AssetStatus       @default(UPLOADING)
+  tags             String[]          @default([])
   deletedAt        DateTime?
-  createdAt        DateTime        @default(now())
-  updatedAt        DateTime        @updatedAt
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
   upload           Upload?
   processingJobs   ProcessingJob[]
+  proxyRanges      AssetProxyRange[]
 
   @@index([projectId, deletedAt])
   @@index([ownerId])
@@ -291,6 +292,7 @@ enum ProcessingJobType {
   THUMBNAIL
   WAVEFORM
   PROXY
+  PROXY_RANGE
 }
 
 enum ProcessingJobStatus {
@@ -314,6 +316,8 @@ model ProcessingJob {
   status       ProcessingJobStatus @default(QUEUED)
   attempts     Int                 @default(0)
   full         Boolean             @default(false)
+  proxyRangeId String?             @unique
+  proxyRange   AssetProxyRange?    @relation(fields: [proxyRangeId], references: [id], onDelete: Cascade)
   error        String?
   runpodJobId  String?
   dispatchedAt DateTime            @default(now())
@@ -328,4 +332,24 @@ model ProcessingJob {
   @@index([status, dispatchedAt])
   @@index([userId])
   @@map("processing_job")
+}
+
+model AssetProxyRange {
+  id        String         @id @default(cuid())
+  assetId   String
+  asset     Asset          @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  startMs   Int
+  endMs     Int
+  highKey   String?
+  mediumKey String?
+  lowKey    String?
+  sizeBytes BigInt         @default(0)
+  deletedAt DateTime?
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+  job       ProcessingJob?
+
+  @@index([assetId])
+  @@index([deletedAt])
+  @@map("asset_proxy_range")
 }

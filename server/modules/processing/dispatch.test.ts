@@ -160,6 +160,19 @@ describe("dispatchJobs", () => {
       expect(saved.map((row) => row.runpodJobId).sort()).toEqual(["rp-1", "rp-2"]);
     });
 
+    it("sends range proxy jobs to Runpod too", async () => {
+      const job = await createProxyJob();
+      await prisma.processingJob.update({ where: { id: job.id }, data: { type: "PROXY_RANGE" } });
+
+      expect(
+        await dispatchJobs([{ id: job.id, assetId: job.assetId, type: "PROXY_RANGE" }]),
+      ).toEqual([job.id]);
+      expect(runpod.map((call) => JSON.parse(call.body))).toEqual([
+        { input: { jobIds: [job.id] } },
+      ]);
+      expect(calls).toEqual([]);
+    });
+
     it("leaves a proxy job waiting when Runpod refuses it", async () => {
       const logged = vi.spyOn(console, "error").mockImplementation(() => {});
       const job = await createProxyJob();

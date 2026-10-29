@@ -11,6 +11,7 @@ import { requireOwnedProject } from "@/server/modules/projects";
 import { proxyRequestSchema } from "@/shared/schemas/processing";
 import { PROCESSING_OUTPUTS } from "./complete";
 import { dispatchJobs } from "./dispatch";
+import { hasProxies, queueProxyRange } from "./range";
 import { runpodConfigured } from "./runpod";
 
 const JOB_TYPES: Record<AssetKind, ProcessingJobType[]> = {
@@ -26,9 +27,6 @@ export type AssetProcessing = "pending" | "done" | "failed";
 export function processingJobTypes(kind: AssetKind) {
   return JOB_TYPES[kind].filter((type) => type !== "PROXY" || runpodConfigured());
 }
-
-const hasProxies = (asset: Asset) =>
-  Boolean(asset.proxyHighKey || asset.proxyMediumKey || asset.proxyLowKey);
 
 function needsProcessing(asset: Asset, type: ProcessingJobType) {
   if (type === "PROXY") return !hasProxies(asset) && !asset.durationMs;
@@ -92,19 +90,26 @@ export async function queueAssetProcessing(
 export function processingState(
   kind: AssetKind,
   latest: { type: ProcessingJobType; status: ProcessingJobStatus }[],
+  rangePending = false,
 ): AssetProcessing {
   const jobs = latest.filter((job) => processingJobTypes(kind).includes(job.type));
-  if (jobs.some((job) => ACTIVE.includes(job.status))) return "pending";
+  if (rangePending || jobs.some((job) => ACTIVE.includes(job.status))) return "pending";
   if (jobs.some((job) => job.status === "FAILED" || job.status === "CANCELLED")) return "failed";
   return "done";
 }
 
 export async function assetsProcessing(assets: Pick<Asset, "id" | "kind">[]) {
+  const ids = assets.map((asset) => asset.id);
   const latest = await prisma.processingJob.findMany({
-    where: { assetId: { in: assets.map((asset) => asset.id) } },
+    where: { assetId: { in: ids }, type: { not: "PROXY_RANGE" } },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     distinct: ["assetId", "type"],
     select: { assetId: true, type: true, status: true },
+  });
+  const ranges = await prisma.processingJob.findMany({
+    where: { assetId: { in: ids }, type: "PROXY_RANGE", status: { in: ACTIVE } },
+    distinct: ["assetId"],
+    select: { assetId: true },
   });
   return new Map(
     assets.map((asset) => [
@@ -112,6 +117,7 @@ export async function assetsProcessing(assets: Pick<Asset, "id" | "kind">[]) {
       processingState(
         asset.kind,
         latest.filter((job) => job.assetId === asset.id),
+        ranges.some((job) => job.assetId === asset.id),
       ),
     ]),
   );
@@ -136,7 +142,7 @@ export async function requestProjectAssetProxies(
   assetId: string,
   input: unknown,
 ) {
-  proxyRequestSchema.parse(input);
+  const request = proxyRequestSchema.parse(input);
   const project = await requireOwnedProject(userId, projectId);
   const asset = await prisma.asset.findFirst({
     where: { id: assetId, projectId: project.id, deletedAt: null, status: "READY" },
@@ -149,12 +155,28 @@ export async function requestProjectAssetProxies(
     throw conflict("Proxies are not made on the server", { code: "SERVER_PROXIES_OFF" });
   }
 
+  if (request.mode === "range") {
+    const queued = await queueProxyRange(asset, request);
+    const processing = (await assetsProcessing([asset])).get(asset.id)!;
+    const proxyRange = queued
+      ? { id: queued.id, startMs: queued.startMs, endMs: queued.endMs, status: queued.status }
+      : null;
+    return { asset: { id: asset.id, processing }, proxyRange };
+  }
+
   if (!hasProxies(asset)) await queueAssetProcessing(asset, ["PROXY"], { full: true });
   const processing = (await assetsProcessing([asset])).get(asset.id)!;
-  return { id: asset.id, processing };
+  return { asset: { id: asset.id, processing } };
 }
 
 export { claimProcessingJobs } from "./claim";
 export { recordJobHeartbeat } from "./heartbeat";
 export { completeProcessingJob, processingOutputKey } from "./complete";
+export {
+  deleteProjectAssetProxyRange,
+  dropProxyRanges,
+  proxyRangeStatus,
+  queueProxyRange,
+} from "./range";
+export type { ProxyRangeStatus } from "./range";
 export { sweepProcessingJobs } from "./sweep";
