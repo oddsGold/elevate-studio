@@ -249,7 +249,7 @@ describe("queueProxyRange", () => {
     expect(await rangesOf(asset.id)).toHaveLength(1);
   });
 
-  it("refuses ranges outside the file, other kinds of files and Runpod being off", async () => {
+  it("refuses ranges outside the file, Out not after In, other kinds of files and Runpod being off", async () => {
     const asset = await createAsset({ durationMs: 60_000 });
     expect(await failure(queueProxyRange(asset, { inMs: 70_000, outMs: 80_000 }))).toMatchObject({
       status: 400,
@@ -257,7 +257,15 @@ describe("queueProxyRange", () => {
     });
     expect(await failure(queueProxyRange(asset, { inMs: 20_000, outMs: 20_000 }))).toMatchObject({
       status: 400,
-      code: "RANGE_OUTSIDE_FILE",
+      code: "INVALID_RANGE",
+    });
+    expect(await failure(queueProxyRange(asset, { inMs: 30_000, outMs: 20_000 }))).toMatchObject({
+      status: 400,
+      code: "INVALID_RANGE",
+    });
+    expect(await failure(queueProxyRange(asset, { inMs: 90_000, outMs: 70_000 }))).toMatchObject({
+      status: 400,
+      code: "INVALID_RANGE",
     });
 
     const audio = await createAsset({ kind: "AUDIO" });

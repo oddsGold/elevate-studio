@@ -42,10 +42,13 @@ export function paddedRange(
   { inMs, outMs }: { inMs: number; outMs: number },
   durationMs: number | null,
 ) {
+  if (outMs <= inMs) {
+    throw badRequest("In must be before Out", { code: "INVALID_RANGE" });
+  }
   const startMs = Math.max(0, inMs - RANGE_PADDING_MS);
   const padded = outMs + RANGE_PADDING_MS;
   const endMs = durationMs ? Math.min(padded, durationMs) : padded;
-  if (outMs <= inMs || endMs <= startMs) {
+  if (endMs <= startMs) {
     throw badRequest("The range is outside the file", { code: "RANGE_OUTSIDE_FILE" });
   }
   return { startMs, endMs };
