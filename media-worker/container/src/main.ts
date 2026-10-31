@@ -1,4 +1,3 @@
-import { benchConfig, benchReporter, benchTools, runBench } from "./bench.ts";
 import { jobTools, runJobs } from "./jobs.ts";
 import { platformClient } from "./platform.ts";
 
@@ -14,11 +13,7 @@ async function main() {
   console.log(JSON.stringify(await runJobs(jobIds, jobTools(platform))));
 }
 
-const bench = benchConfig(process.env);
-
-(bench ? runBench(bench, benchTools(benchReporter(bench.resultsUrl, bench.secret))) : main()).catch(
-  (err) => {
-    console.error(err);
-    process.exitCode = 1;
-  },
-);
+main().catch((err) => {
+  console.error(err);
+  process.exitCode = 1;
+});

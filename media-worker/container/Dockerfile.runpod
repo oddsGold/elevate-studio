@@ -1,4 +1,4 @@
-# Runpod serverless image for the media worker (proxies and the bench).
+# Runpod serverless image for the media worker (proxies).
 # Same Node code and Alpine ffmpeg as the Cloudflare container, plus the
 # Runpod Python handler that takes jobs from the endpoint's queue.
 FROM node:24-alpine
