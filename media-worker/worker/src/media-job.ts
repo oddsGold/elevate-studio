@@ -1,12 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
-import type { BenchJob } from "./bench.ts";
 import { failJobs } from "./platform.ts";
 
 export type Env = {
   MEDIA_JOBS: DurableObjectNamespace<MediaJob>;
-  BENCH_STANDARD_1?: DurableObjectNamespace<BenchJob>;
-  BENCH_STANDARD_2?: DurableObjectNamespace<BenchJob>;
-  BENCH_STANDARD_4?: DurableObjectNamespace<BenchJob>;
   PLATFORM_URL: string;
   CONTAINER_PLATFORM_URL?: string;
   PROCESSING_HMAC_SECRET: string;

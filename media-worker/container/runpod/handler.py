@@ -1,18 +1,15 @@
 """Runpod serverless handler for the media worker.
 
 Runs one Runpod job with the same Node code as the Cloudflare container:
-the processing jobs of one file ({"jobIds": [...]}) or one bench plan.
+the processing jobs of one file ({"jobIds": [...]}).
 """
 
 import json
 import os
 import subprocess
 import tempfile
-import time
 
 import runpod
-
-WORKER_STARTED_AT = int(time.time() * 1000)
 
 
 def handler(job):
@@ -24,7 +21,6 @@ def handler(job):
         done = subprocess.run(
             ["node", "src/runpod-main.ts", input_file, output_file],
             cwd="/app",
-            env={**os.environ, "BENCH_WORKER_STARTED_AT": str(WORKER_STARTED_AT)},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
