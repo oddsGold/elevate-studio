@@ -10,7 +10,6 @@ import {
   type ProxyRangeLevel,
   proxyRangeKey,
   proxyRangeKeys,
-  saveDerivedKey,
   saveDerivedKeys,
   saveProxyRange,
 } from "@/server/modules/assets/derived";
@@ -192,7 +191,13 @@ export async function completeProcessingJob(jobId: string, input: unknown) {
     throw unprocessable("Job result was not uploaded", { code: "OUTPUT_MISSING" });
   }
 
-  const saved = await saveDerivedKey(asset, output.field, key);
+  const keys: Partial<Record<DerivedField, string>> = { [output.field]: key };
+  if (job.type === "THUMBNAIL") {
+    const poster = PROCESSED_FILES.poster;
+    const posterKey = assetDerivedKey(asset.ownerId, asset.projectId, asset.id, poster.name);
+    if (await headObject(posterKey)) keys[poster.field] = posterKey;
+  }
+  const saved = await saveDerivedKeys(asset, keys);
   if (!saved) return finishJob(job.id, { status: "CANCELLED" });
   return finishJob(job.id, { status: "SUCCEEDED", error: null });
 }

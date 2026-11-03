@@ -5,4 +5,5 @@ export type ProjectSummary = {
   sizeBytes: number;
   durationMs: number | null;
   clipCount: number | null;
+  coverUrl: string | null;
 };

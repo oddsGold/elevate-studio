@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ApiError } from "@/server/http/errors";
+import { signAssetLink } from "@/server/modules/assets";
 import { listFolders, requireOwnedFolder } from "@/server/modules/folders";
 import { countProjects, listProjects } from "@/server/modules/projects";
 import { getSession } from "@/server/session";
@@ -30,6 +31,18 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
       cookies(),
     ]);
 
+    const summaries = await Promise.all(
+      projects.map(async (project) => ({
+        id: project.id,
+        name: project.name,
+        updatedAt: project.updatedAt.toISOString(),
+        sizeBytes: Number(project.sizeBytes),
+        durationMs: project.durationMs,
+        clipCount: project.clipCount,
+        coverUrl: project.coverKey ? await signAssetLink(project.coverKey) : null,
+      })),
+    );
+
     return (
       <AppShell
         userName={session.user.name || session.user.email}
@@ -39,14 +52,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
         <main className="flex flex-col gap-6 px-8 py-6">
           <PromptBox />
           <ProjectsBrowser
-            projects={projects.map((project) => ({
-              id: project.id,
-              name: project.name,
-              updatedAt: project.updatedAt.toISOString(),
-              sizeBytes: Number(project.sizeBytes),
-              durationMs: project.durationMs,
-              clipCount: project.clipCount,
-            }))}
+            projects={summaries}
             folder={folder && { id: folder.id, name: folder.name }}
             folders={folders}
             renameId={typeof rename === "string" ? rename : undefined}

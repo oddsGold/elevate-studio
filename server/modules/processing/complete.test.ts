@@ -132,10 +132,29 @@ describe("completeProcessingJob", () => {
 
     expect(await prisma.asset.findUniqueOrThrow({ where: { id: asset.id } })).toMatchObject({
       thumbKey: key,
+      posterKey: null,
       derivedSizeBytes: 300n,
     });
     expect(await sizes(user.id, project.id)).toEqual({ project: 300n, user: 300n });
     expect(await jobOf(job.id)).toMatchObject({ error: null, finishedAt: expect.any(Date) });
+  });
+
+  it("records the poster made with the thumbnail and counts both", async () => {
+    const { user, project, asset, job } = await createJob("THUMBNAIL");
+    const key = processingOutputKey(asset, "THUMBNAIL")!;
+    const posterKey = assetDerivedKey(user.id, project.id, asset.id, "poster.jpg");
+    await putObject(key, 300);
+    await putObject(posterKey, 30);
+    await prisma.processingJob.update({ where: { id: job.id }, data: { status: "RUNNING" } });
+
+    await completeProcessingJob(job.id, { status: "succeeded" });
+
+    expect(await prisma.asset.findUniqueOrThrow({ where: { id: asset.id } })).toMatchObject({
+      thumbKey: key,
+      posterKey,
+      derivedSizeBytes: 330n,
+    });
+    expect(await sizes(user.id, project.id)).toEqual({ project: 330n, user: 330n });
   });
 
   it("records the waveform next to an existing thumbnail", async () => {
@@ -581,16 +600,21 @@ describe("deleting a file", () => {
     const { user, project, asset } = await createJob("THUMBNAIL");
     const thumb = processingOutputKey(asset, "THUMBNAIL")!;
     const waveform = processingOutputKey(asset, "WAVEFORM")!;
+    const poster = assetDerivedKey(asset.ownerId, asset.projectId, asset.id, "poster.jpg");
     const proxies = Object.values(PROXY_FILES).map(({ name }) =>
       assetDerivedKey(asset.ownerId, asset.projectId, asset.id, name),
     );
-    expect(assetFileKeys(asset)).toEqual(expect.arrayContaining([thumb, waveform, ...proxies]));
+    expect(assetFileKeys(asset)).toEqual(
+      expect.arrayContaining([thumb, poster, waveform, ...proxies]),
+    );
     await putObject(thumb, 10);
+    await putObject(poster, 10);
     await putObject(waveform, 10);
 
     await deleteProjectAsset(user.id, project.id, asset.id);
 
     expect(await headObject(thumb)).toBeNull();
+    expect(await headObject(poster)).toBeNull();
     expect(await headObject(waveform)).toBeNull();
   });
 

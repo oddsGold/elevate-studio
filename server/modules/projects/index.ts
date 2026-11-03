@@ -12,10 +12,22 @@ import {
 } from "@/shared/schemas/project";
 
 export async function listProjects(userId: string, folderId?: string) {
-  return prisma.project.findMany({
+  const projects = await prisma.project.findMany({
     where: { ownerId: userId, deletedAt: null, ...(folderId && { folderId }) },
     orderBy: { updatedAt: "desc" },
+    include: {
+      assets: {
+        where: { kind: "VIDEO", status: "READY", deletedAt: null, posterKey: { not: null } },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        take: 1,
+        select: { posterKey: true },
+      },
+    },
   });
+  return projects.map(({ assets, ...project }) => ({
+    ...project,
+    coverKey: assets[0]?.posterKey ?? null,
+  }));
 }
 
 export async function countProjects(userId: string) {

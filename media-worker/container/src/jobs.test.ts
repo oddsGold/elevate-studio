@@ -45,7 +45,10 @@ function setup(
       if (found instanceof Error) throw found;
       return found ?? SHORT;
     }),
-    makeThumbnails: vi.fn(async () => Buffer.from("jpg")),
+    makeThumbnails: vi.fn(async () => ({
+      strip: Buffer.from("strip"),
+      poster: Buffer.from("poster"),
+    })),
     makeWaveform: vi.fn(async () => Buffer.from("pek")),
     makeProxyLevels: vi.fn(async () => ({
       levels: { high: "/w/high.mp4", medium: "/w/medium.mp4", low: "/w/low.mp4" },
@@ -116,6 +119,20 @@ describe("runJobs", () => {
       ["w1", { status: "succeeded" }],
     ]);
     expect(report.results).toEqual({ THUMBNAIL: "succeeded", WAVEFORM: "succeeded" });
+  });
+
+  it("uploads the poster next to the strip when the platform asks for it", async () => {
+    const { tools, completed } = setup([
+      { id: "t1", type: "THUMBNAIL", upload: upload("thumb"), poster: upload("poster") },
+    ]);
+
+    await runJobs(["t1"], tools);
+
+    expect(tools.upload.mock.calls.map(([url, , body]) => [url, String(body)])).toEqual([
+      ["https://r2.test/thumb", "strip"],
+      ["https://r2.test/poster", "poster"],
+    ]);
+    expect(completed).toEqual([["t1", { status: "succeeded" }]]);
   });
 
   it("uploads every proxy level and the audio copy, then reports the media", async () => {

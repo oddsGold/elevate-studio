@@ -1,6 +1,7 @@
 "use client";
 
 import { Check, LayoutGrid, List } from "lucide-react";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useOptimistic, useState, useTransition } from "react";
 import {
@@ -170,6 +171,21 @@ export function ProjectsBrowser({ projects, folder, folders, renameId, initialVi
     );
   }
 
+  function cover(project: ProjectSummary, sizes: string) {
+    if (!project.coverUrl) return null;
+    return (
+      <Image
+        src={project.coverUrl}
+        alt=""
+        fill
+        unoptimized
+        sizes={sizes}
+        draggable={false}
+        className="object-contain"
+      />
+    );
+  }
+
   function date(project: ProjectSummary) {
     return (
       <span className="text-subtle" suppressHydrationWarning>
@@ -257,10 +273,12 @@ export function ProjectsBrowser({ projects, folder, folders, renameId, initialVi
               >
                 <div
                   className={cn(
-                    "bg-raised hover:bg-raised-hover rounded-ui relative aspect-video border",
+                    "rounded-ui relative aspect-video overflow-hidden border",
+                    project.coverUrl ? "bg-black" : "bg-raised hover:bg-raised-hover",
                     selected ? "border-brand" : "border-transparent",
                   )}
                 >
+                  {cover(project, "25vw")}
                   {checkbox(selected, "top-2 left-2")}
                 </div>
                 <div className="flex items-start gap-2">
@@ -303,7 +321,13 @@ export function ProjectsBrowser({ projects, folder, folders, renameId, initialVi
                   selected && "bg-raised",
                 )}
               >
-                <div className="bg-raised-hover relative h-[27px] w-12 rounded-[2px]">
+                <div
+                  className={cn(
+                    "relative h-[27px] w-12 overflow-hidden rounded-[2px]",
+                    project.coverUrl ? "bg-black" : "bg-raised-hover",
+                  )}
+                >
+                  {cover(project, "48px")}
                   {checkbox(selected, "top-[7px] left-[18px]")}
                 </div>
                 <div className="flex min-w-0">{nameCell(project)}</div>

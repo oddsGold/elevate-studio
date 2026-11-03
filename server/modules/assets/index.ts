@@ -25,6 +25,10 @@ const signedMediaUrl = (key: string, signedAt: Date) =>
     signedAt,
   });
 
+export function signAssetLink(key: string) {
+  return signedMediaUrl(key, assetLinkSignedAt());
+}
+
 export async function listProjectAssets(userId: string, projectId: string) {
   const project = await requireOwnedProject(userId, projectId);
   const assets = await prisma.asset.findMany({

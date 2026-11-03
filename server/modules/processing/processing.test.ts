@@ -354,13 +354,28 @@ describe("assetsProcessing", () => {
 describe("reprocessProjectAsset", () => {
   it("queues the jobs whose result is missing", async () => {
     const asset = await createAsset("VIDEO");
-    await prisma.asset.update({ where: { id: asset.id }, data: { thumbKey: "thumb.jpg" } });
+    await prisma.asset.update({
+      where: { id: asset.id },
+      data: { thumbKey: "thumb.jpg", posterKey: "poster.jpg" },
+    });
 
     const result = await reprocessProjectAsset(asset.ownerId, asset.projectId, asset.id);
 
     expect(result).toEqual({ id: asset.id, processing: "pending" });
     expect((await jobsOf(asset.id)).map((job) => job.type)).toEqual(["WAVEFORM"]);
     expect(dispatched).toHaveBeenCalledOnce();
+  });
+
+  it("makes thumbnails again for a video that has a strip but no poster", async () => {
+    const asset = await createAsset("VIDEO");
+    await prisma.asset.update({
+      where: { id: asset.id },
+      data: { thumbKey: "thumb.jpg", waveformKey: "waveform.pek" },
+    });
+
+    await reprocessProjectAsset(asset.ownerId, asset.projectId, asset.id);
+
+    expect((await jobsOf(asset.id)).map((job) => job.type)).toEqual(["THUMBNAIL"]);
   });
 
   it("sends a job stuck in the queue to the worker again", async () => {
@@ -401,7 +416,11 @@ describe("reprocessProjectAsset", () => {
     const fresh = await createAsset("VIDEO");
     const deferred = await createAsset("VIDEO");
     const done = await createAsset("VIDEO");
-    const finished = { thumbKey: "thumb.jpg", waveformKey: "waveform.pek" };
+    const finished = {
+      thumbKey: "thumb.jpg",
+      posterKey: "poster.jpg",
+      waveformKey: "waveform.pek",
+    };
     await prisma.asset.update({ where: { id: fresh.id }, data: finished });
     await prisma.asset.update({
       where: { id: deferred.id },

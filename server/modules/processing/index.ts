@@ -30,6 +30,7 @@ export function processingJobTypes(kind: AssetKind) {
 
 function needsProcessing(asset: Asset, type: ProcessingJobType) {
   if (type === "PROXY") return !hasProxies(asset) && !asset.durationMs;
+  if (type === "THUMBNAIL") return !asset.thumbKey || !asset.posterKey;
   const output = PROCESSING_OUTPUTS[type];
   return Boolean(output && !asset[output.field]);
 }

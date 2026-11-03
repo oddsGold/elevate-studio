@@ -83,7 +83,7 @@ erDiagram
 | `ownerId` | → User | **завжди один власник**; за сховище відповідає він |
 | `name` | text | 1–100 символів після обрізання пробілів; порожня → «Untitled project» |
 | `folderId` | → Folder? | папка на головній; `null` — поза папками. При видаленні папки проєкти в ній м'яко видаляються (див. `Folder`) |
-| `thumbKey` | text? | мініатюра для списку проєктів |
+| `thumbKey` | text? | не заповнюється; обкладинку на головній беремо з `Asset.posterKey` першого відео |
 | `dataKey` | text? | ключ поточного блобу в R2; `null`, поки проєкт не зберігали |
 | `dataRevision` | int | номер ревізії блобу, див. нижче |
 | `dataSizeBytes` | int | розмір блобу (≤ 25 МБ) |
@@ -195,7 +195,7 @@ erDiagram
 | `durationMs`, `width`, `height` | int? | записує задача `PROXY` (і при `succeeded`, і при `deferred`); розміри з урахуванням повороту (міграція `server_proxies`) |
 | `fps`, `hasAudio`, `videoCodec`, `audioCodec` | числа/текст? | результат `probe`; додамо разом з відповідною задачею |
 | `proxyHighKey`, `proxyMediumKey`, `proxyLowKey` | text? | рівні серверних проксі (`proxy-high/medium/low.mp4`), записує задача `PROXY`; пропущений рівень — `null` (міграція `server_proxies`) |
-| `proxyKey`, `thumbKey`, `waveformKey`, `audioProxyKey` | text? | похідні; `proxyKey` записує лише браузер через `derived/complete` (ключ рахує сервер), `audioProxyKey` — браузер або задача `PROXY`, решту — контейнер. Коли проксі робить сервер, браузеру запис заборонено (`architecture.md` §4.4) |
+| `proxyKey`, `thumbKey`, `posterKey`, `waveformKey`, `audioProxyKey` | text? | похідні; `proxyKey` записує лише браузер через `derived/complete` (ключ рахує сервер), `audioProxyKey` — браузер або задача `PROXY`, решту — контейнер. Коли проксі робить сервер, браузеру запис заборонено (`architecture.md` §4.4) |
 | `derivedSizeBytes` | BigInt, 0 | сума розмірів похідних у R2, разом із фрагментами (`AssetProxyRange.sizeBytes`); входить у `Project.sizeBytes` і `User.storageUsedBytes` |
 | `tags` | text[] | `PATCH …/assets/:id/meta` |
 | `deletedAt` | timestamptz? | м'яке видалення: R2-об'єкти (оригінал і похідні) видаляються одразу, квота звільняється на `sizeBytes + derivedSizeBytes` |
@@ -254,7 +254,7 @@ erDiagram
 
 Індекси: (`projectId`, `status`), (`assetId`, `status`), (`status`, `dispatchedAt`) — для прибиральника, `userId`. Ту саму задачу двічі не ставимо: постановка йде в транзакції з `pg_advisory_xact_lock` на файл і створює лише типи, яких немає серед `QUEUED` / `RUNNING` (частковий унікальний індекс Prisma не описує в схемі). Інші типи (`PROBE`, `SCENES`, `LOUDNESS`, `TRANSCRIBE`), `progress` і `result` додамо, коли з'являться відповідні задачі; задачі без файлу (`assetId` необов'язковий) — теж тоді.
 
-Результат задачі — ключ у полі файлу (`Asset.thumbKey`, `Asset.waveformKey`, для `PROXY` — рівні проксі, `audioProxyKey` і `durationMs` / `width` / `height`; для `PROXY_RANGE` — рівні в `AssetProxyRange`, а заодно аудіо-копія всього файлу, якщо її ще не було), розмір — у `derivedSizeBytes`. Стан обробки файлу для редактора (`processing`) не зберігається, а рахується з останньої задачі кожного потрібного типу (`architecture.md` §5.4).
+Результат задачі — ключ у полі файлу (`Asset.thumbKey` і `Asset.posterKey`, `Asset.waveformKey`, для `PROXY` — рівні проксі, `audioProxyKey` і `durationMs` / `width` / `height`; для `PROXY_RANGE` — рівні в `AssetProxyRange`, а заодно аудіо-копія всього файлу, якщо її ще не було), розмір — у `derivedSizeBytes`. Стан обробки файлу для редактора (`processing`) не зберігається, а рахується з останньої задачі кожного потрібного типу (`architecture.md` §5.4).
 
 ### `Font`
 

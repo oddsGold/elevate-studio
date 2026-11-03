@@ -73,6 +73,40 @@ describe("projects", () => {
     expect(names).toEqual(["First renamed", second.name]);
   });
 
+  it("covers a project with the poster of its earliest video that is still there", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Covered");
+    const empty = await createProject(user.id, "Empty");
+    const asset = (data: {
+      kind: "VIDEO" | "IMAGE";
+      posterKey: string | null;
+      createdAt: Date;
+      deletedAt?: Date;
+    }) =>
+      prisma.asset.create({
+        data: {
+          projectId: project.id,
+          ownerId: user.id,
+          uploadedById: user.id,
+          originalName: "clip.mp4",
+          mimeType: "video/mp4",
+          sizeBytes: 1n,
+          sourceKey: `source-${data.createdAt.getTime()}`,
+          status: "READY",
+          ...data,
+        },
+      });
+    const at = (minute: number) => new Date(Date.UTC(2026, 10, 3, 10, minute));
+    await asset({ kind: "IMAGE", posterKey: "image.jpg", createdAt: at(0) });
+    await asset({ kind: "VIDEO", posterKey: "gone.jpg", createdAt: at(1), deletedAt: at(9) });
+    await asset({ kind: "VIDEO", posterKey: null, createdAt: at(2) });
+    await asset({ kind: "VIDEO", posterKey: "later.jpg", createdAt: at(4) });
+    await asset({ kind: "VIDEO", posterKey: "first.jpg", createdAt: at(3) });
+
+    const covers = Object.fromEntries((await listProjects(user.id)).map((p) => [p.id, p.coverKey]));
+    expect(covers).toEqual({ [project.id]: "first.jpg", [empty.id]: null });
+  });
+
   it("hides other people's and deleted projects behind 404", async () => {
     const [me, other] = await Promise.all([createUser(), createUser()]);
     const theirs = await createProject(other.id, "Theirs");
