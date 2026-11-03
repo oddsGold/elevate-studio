@@ -241,6 +241,7 @@ model Asset {
   proxyLowKey      String?
   audioProxyKey    String?
   thumbKey         String?
+  posterKey        String?
   waveformKey      String?
   derivedSizeBytes BigInt            @default(0)
   durationMs       Int?

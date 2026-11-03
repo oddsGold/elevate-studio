@@ -193,11 +193,22 @@ export async function runJobs(jobIds: string[], tools: JobTools): Promise<JobsRe
           await step("complete PROXY", () =>
             platform.complete(job.id, { status: "succeeded", media: mediaSummary(info), outputs }),
           );
+        } else if (job.type === "THUMBNAIL") {
+          const made = await step("thumbnails", () => tools.makeThumbnails(local, info, workDir));
+          await step("upload THUMBNAIL", () =>
+            tools.upload(job.upload.url, job.upload.contentType, made.strip),
+          );
+          const poster = job.poster;
+          if (poster) {
+            await step("upload poster", () =>
+              tools.upload(poster.url, poster.contentType, made.poster),
+            );
+          }
+          await step("complete THUMBNAIL", () =>
+            platform.complete(job.id, { status: "succeeded" }),
+          );
         } else {
-          const output =
-            job.type === "THUMBNAIL"
-              ? await step("thumbnails", () => tools.makeThumbnails(local, info, workDir))
-              : await step("waveform", () => tools.makeWaveform(local, info));
+          const output = await step("waveform", () => tools.makeWaveform(local, info));
           await step(`upload ${job.type}`, () =>
             tools.upload(job.upload.url, job.upload.contentType, output),
           );

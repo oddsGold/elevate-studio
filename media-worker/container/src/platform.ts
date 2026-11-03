@@ -12,7 +12,8 @@ export type ProxyOutputName = "high" | "medium" | "low" | "audio";
 export type Upload = { url: string; contentType: string };
 
 export type ClaimedJob =
-  | { id: string; type: "THUMBNAIL" | "WAVEFORM"; upload: Upload }
+  | { id: string; type: "THUMBNAIL"; upload: Upload; poster?: Upload }
+  | { id: string; type: "WAVEFORM"; upload: Upload }
   | { id: string; type: "PROXY"; full: boolean; uploads: Record<ProxyOutputName, Upload> }
   | {
       id: string;

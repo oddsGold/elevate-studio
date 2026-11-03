@@ -28,6 +28,7 @@ const DERIVED_FIELDS = [
   "proxyLowKey",
   "audioProxyKey",
   "thumbKey",
+  "posterKey",
   "waveformKey",
 ] as const;
 export type DerivedField = (typeof DERIVED_FIELDS)[number];
@@ -40,6 +41,7 @@ const DERIVED_FILES: Record<DerivedKind, { name: string; mimeType: string; field
 
 export const PROCESSED_FILES = {
   thumbnail: { name: "thumb.jpg", mimeType: "image/jpeg", field: "thumbKey" },
+  poster: { name: "poster.jpg", mimeType: "image/jpeg", field: "posterKey" },
   waveform: { name: "waveform.pek", mimeType: "application/octet-stream", field: "waveformKey" },
 } as const satisfies Record<string, { name: string; mimeType: string; field: DerivedField }>;
 

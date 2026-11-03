@@ -79,7 +79,12 @@ describe("claimProcessingJobs", () => {
     expect(claim).toMatchObject({
       asset: { id: asset.id, kind: "VIDEO", sizeBytes: 1234 },
       jobs: [
-        { id: thumb.id, type: "THUMBNAIL", upload: { contentType: "image/jpeg" } },
+        {
+          id: thumb.id,
+          type: "THUMBNAIL",
+          upload: { contentType: "image/jpeg" },
+          poster: { contentType: "image/jpeg" },
+        },
         { id: waveform.id, type: "WAVEFORM", upload: { contentType: "application/octet-stream" } },
       ],
     });

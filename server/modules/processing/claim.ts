@@ -7,6 +7,7 @@ import type {
 } from "@/server/generated/prisma/client";
 import { notFound, unprocessable } from "@/server/http/errors";
 import {
+  PROCESSED_FILES,
   PROXY_FILES,
   PROXY_RANGE_LEVELS,
   type ProxyRangeLevel,
@@ -23,7 +24,12 @@ const ACTIVE: ProcessingJobStatus[] = ["QUEUED", "RUNNING"];
 type Upload = { url: string; contentType: string };
 
 export type ClaimedJob =
-  | { id: string; type: Exclude<ProcessingJobType, "PROXY" | "PROXY_RANGE">; upload: Upload }
+  | { id: string; type: "THUMBNAIL"; upload: Upload; poster: Upload }
+  | {
+      id: string;
+      type: Exclude<ProcessingJobType, "THUMBNAIL" | "PROXY" | "PROXY_RANGE">;
+      upload: Upload;
+    }
   | { id: string; type: "PROXY"; full: boolean; uploads: Record<ProxyOutput, Upload> }
   | {
       id: string;
@@ -139,11 +145,16 @@ export async function claimProcessingJobs(input: unknown) {
             uploads: Object.fromEntries(uploads) as Record<ProxyOutput, Upload>,
           };
         }
-        return {
-          id: job.id,
-          type: job.type,
-          upload: await uploadLink(asset, PROCESSING_OUTPUTS[job.type]!),
-        };
+        const upload = await uploadLink(asset, PROCESSING_OUTPUTS[job.type]!);
+        if (job.type === "THUMBNAIL") {
+          return {
+            id: job.id,
+            type: job.type,
+            upload,
+            poster: await uploadLink(asset, PROCESSED_FILES.poster),
+          };
+        }
+        return { id: job.id, type: job.type, upload };
       }),
     ),
   };
