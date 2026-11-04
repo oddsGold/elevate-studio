@@ -33,3 +33,19 @@ export const projectDataCompleteSchema = z.object({
 });
 
 export type ProjectDataComplete = z.input<typeof projectDataCompleteSchema>;
+
+export const MAX_PROJECT_COVER_BYTES = 2 * 1024 * 1024;
+
+export const PROJECT_COVER_TYPES = {
+  "image/jpeg": "jpg",
+  "image/webp": "webp",
+  "image/png": "png",
+} as const;
+
+export type ProjectCoverType = keyof typeof PROJECT_COVER_TYPES;
+
+export const projectCoverPresignSchema = z.object({
+  mimeType: z.enum(Object.keys(PROJECT_COVER_TYPES) as [ProjectCoverType, ...ProjectCoverType[]]),
+});
+
+export const projectCoverCompleteSchema = z.object({ r2Key: z.string().min(1).max(512) });

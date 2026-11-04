@@ -107,6 +107,29 @@ describe("projects", () => {
     expect(covers).toEqual({ [project.id]: "first.jpg", [empty.id]: null });
   });
 
+  it("prefers the cover the editor uploaded over the first video's poster", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Covered");
+    await prisma.asset.create({
+      data: {
+        projectId: project.id,
+        ownerId: user.id,
+        uploadedById: user.id,
+        kind: "VIDEO",
+        originalName: "clip.mp4",
+        mimeType: "video/mp4",
+        sizeBytes: 1n,
+        sourceKey: "source-covered",
+        status: "READY",
+        posterKey: "poster.jpg",
+      },
+    });
+    await prisma.project.update({ where: { id: project.id }, data: { thumbKey: "cover.webp" } });
+
+    const [listed] = await listProjects(user.id);
+    expect(listed.coverKey).toBe("cover.webp");
+  });
+
   it("hides other people's and deleted projects behind 404", async () => {
     const [me, other] = await Promise.all([createUser(), createUser()]);
     const theirs = await createProject(other.id, "Theirs");

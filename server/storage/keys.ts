@@ -71,3 +71,27 @@ export function projectDataRevision(userId: string, projectId: string, key: stri
   const match = DATA_FILE.exec(key.slice(prefix.length));
   return match ? Number(match[1]) : null;
 }
+
+const COVER_SUFFIX = /^[a-z0-9]{1,32}$/;
+const COVER_FILE = /^[a-z0-9]{1,32}\.(jpg|webp|png)$/;
+
+export function projectCoverPrefix(userId: string, projectId: string) {
+  return `${projectPrefix(userId, projectId)}cover/`;
+}
+
+export function projectCoverKey(
+  userId: string,
+  projectId: string,
+  suffix: string,
+  extension: "jpg" | "webp" | "png",
+) {
+  if (!COVER_SUFFIX.test(suffix)) {
+    throw new Error(`Invalid project cover suffix: ${JSON.stringify(suffix)}`);
+  }
+  return `${projectCoverPrefix(userId, projectId)}${suffix}.${extension}`;
+}
+
+export function isProjectCoverKey(userId: string, projectId: string, key: string) {
+  const prefix = projectCoverPrefix(userId, projectId);
+  return key.startsWith(prefix) && COVER_FILE.test(key.slice(prefix.length));
+}

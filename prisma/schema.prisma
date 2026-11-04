@@ -155,6 +155,7 @@ model Project {
   owner          User            @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   name           String
   thumbKey       String?
+  thumbSizeBytes Int             @default(0)
   dataKey        String?
   dataRevision   Int             @default(0)
   dataSizeBytes  Int             @default(0)
