@@ -22,6 +22,8 @@ model User {
   storageUsedBytes BigInt          @default(0)
   subscription     Subscription?
   usagePeriods     UsagePeriod[]
+  usageHolds       UsageHold[]
+  usageEntries     UsageEntry[]
   projects         Project[]
   folders          Folder[]
   editSessions     EditSession[]
@@ -130,23 +132,90 @@ model Subscription {
 }
 
 model UsagePeriod {
-  id                       String    @id @default(cuid())
+  id                       String       @id @default(cuid())
   userId                   String
-  user                     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   startsAt                 DateTime
   endsAt                   DateTime
   planId                   String
   budgetMicroUsd           BigInt
   containerReserveMicroUsd BigInt
-  usedMicroUsd             BigInt    @default(0)
-  heldMicroUsd             BigInt    @default(0)
+  usedMicroUsd             BigInt       @default(0)
+  heldMicroUsd             BigInt       @default(0)
   lastResetAt              DateTime?
-  createdAt                DateTime  @default(now())
-  updatedAt                DateTime  @updatedAt
+  createdAt                DateTime     @default(now())
+  updatedAt                DateTime     @updatedAt
+  holds                    UsageHold[]
+  entries                  UsageEntry[]
 
   @@unique([userId, startsAt])
   @@index([userId, endsAt])
   @@map("usage_period")
+}
+
+enum UsageKind {
+  CHAT
+  PIPELINE
+  TRANSCRIBE
+  AUTOMASK
+  PROCESSING
+}
+
+enum UsageHoldStatus {
+  RESERVED
+  SETTLED
+  RELEASED
+  EXPIRED
+}
+
+enum UsageEntryType {
+  DEBIT
+  RESET
+  ADJUSTMENT
+}
+
+model UsageHold {
+  id             String          @id @default(cuid())
+  userId         String
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  periodId       String
+  period         UsagePeriod     @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  projectId      String?
+  jobId          String?
+  kind           UsageKind
+  amountMicroUsd BigInt
+  status         UsageHoldStatus @default(RESERVED)
+  expiresAt      DateTime
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  entry          UsageEntry?
+
+  @@index([userId, status, expiresAt])
+  @@index([periodId])
+  @@index([jobId])
+  @@map("usage_hold")
+}
+
+model UsageEntry {
+  id                String         @id @default(cuid())
+  userId            String
+  user              User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  periodId          String
+  period            UsagePeriod    @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  holdId            String?        @unique
+  hold              UsageHold?     @relation(fields: [holdId], references: [id], onDelete: Cascade)
+  projectId         String?
+  jobId             String?
+  type              UsageEntryType
+  kind              UsageKind?
+  amountMicroUsd    BigInt
+  usedAfterMicroUsd BigInt
+  units             Json?
+  createdAt         DateTime       @default(now())
+
+  @@index([userId, createdAt])
+  @@index([periodId])
+  @@map("usage_entry")
 }
 
 model Project {
