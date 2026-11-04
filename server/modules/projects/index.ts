@@ -26,7 +26,7 @@ export async function listProjects(userId: string, folderId?: string) {
   });
   return projects.map(({ assets, ...project }) => ({
     ...project,
-    coverKey: assets[0]?.posterKey ?? null,
+    coverKey: project.thumbKey ?? assets[0]?.posterKey ?? null,
   }));
 }
 

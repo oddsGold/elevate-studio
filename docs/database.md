@@ -69,7 +69,7 @@ erDiagram
 | Поле | Тип | Навіщо |
 |---|---|---|
 | `role` | enum `USER` / `ADMIN` | доступ до адмінки |
-| `storageUsedBytes` | BigInt | кеш зайнятого місця **в проєктах, де користувач власник**; оновлюється при `upload complete`, `derived/complete`, збереженні блобу (`data/complete`) і видаленні файлу |
+| `storageUsedBytes` | BigInt | кеш зайнятого місця **в проєктах, де користувач власник**; оновлюється при `upload complete`, `derived/complete`, збереженні блобу (`data/complete`), обкладинки проєкту (`poster/complete`) і видаленні файлу |
 | `stripeCustomerId` | text? unique | один Stripe Customer на користувача |
 | `blockedAt` | timestamptz? | блокування акаунта адміном |
 
@@ -83,14 +83,15 @@ erDiagram
 | `ownerId` | → User | **завжди один власник**; за сховище відповідає він |
 | `name` | text | 1–100 символів після обрізання пробілів; порожня → «Untitled project» |
 | `folderId` | → Folder? | папка на головній; `null` — поза папками. При видаленні папки проєкти в ній м'яко видаляються (див. `Folder`) |
-| `thumbKey` | text? | не заповнюється; обкладинку на головній беремо з `Asset.posterKey` першого відео |
+| `thumbKey` | text? | обкладинка від редактора (`…/cover/<суфікс>.<jpg\|webp\|png>`, ≤ 2 МБ, `poster/complete`); `posterR2Key` у DTO. Немає — головна бере `Asset.posterKey` першого відео |
+| `thumbSizeBytes` | int | розмір обкладинки; входить у `sizeBytes` |
 | `dataKey` | text? | ключ поточного блобу в R2; `null`, поки проєкт не зберігали |
 | `dataRevision` | int | номер ревізії блобу, див. нижче |
 | `dataSizeBytes` | int | розмір блобу (≤ 25 МБ) |
 | `schemaVersion` | int? | версія формату блобу; надсилає редактор при збереженні |
 | `durationMs` | int? | тривалість для колонки Duration; надсилає редактор |
 | `clipCount` | int? | кількість кліпів для колонки Clips; надсилає редактор |
-| `sizeBytes` | BigInt | кеш: блоб + файли проєкту з похідними; для сторінки сховища й видалення за квотою |
+| `sizeBytes` | BigInt | кеш: блоб + обкладинка + файли проєкту з похідними; для сторінки сховища й видалення за квотою |
 | `lastOpenedAt` | timestamptz? | останнє відкриття будь-ким; порядок «Нещодавніх»; за ним видаляються «найдавніше відкриті» при перевищенні квоти (§8.4) |
 | `deletedAt` | timestamptz? | м'яке видалення |
 

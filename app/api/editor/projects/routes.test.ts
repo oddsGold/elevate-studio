@@ -4,6 +4,7 @@ import { prisma } from "@/server/db";
 import { createProject, deleteProject } from "@/server/modules/projects";
 import { deleteObjects } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
+import { mediaFile } from "@/test/media";
 import { POST as completeDerived } from "./[id]/assets/[assetId]/derived/complete/route";
 import { POST as presignDerived } from "./[id]/assets/[assetId]/derived/presign/route";
 import { PATCH as patchAssetMeta } from "./[id]/assets/[assetId]/meta/route";
@@ -14,6 +15,8 @@ import { DELETE as deleteAsset } from "./[id]/assets/[assetId]/route";
 import { GET as listAssets } from "./[id]/assets/route";
 import { POST as completeData } from "./[id]/data/complete/route";
 import { POST as presignData } from "./[id]/data/presign/route";
+import { POST as completePoster } from "./[id]/poster/complete/route";
+import { POST as presignPoster } from "./[id]/poster/presign/route";
 import { GET as getProject, PATCH as patchProject } from "./[id]/route";
 import { DELETE as leaveSession, POST as touchSession } from "./[id]/session/route";
 import { GET as listProjects, POST as createProjectRoute } from "./route";
@@ -97,6 +100,14 @@ describe("editor projects API", () => {
       presignData(request("/api/editor/projects/x/data/presign", { method: "POST" }), withId("x")),
       completeData(
         request("/api/editor/projects/x/data/complete", { method: "POST" }),
+        withId("x"),
+      ),
+      presignPoster(
+        request("/api/editor/projects/x/poster/presign", { method: "POST" }),
+        withId("x"),
+      ),
+      completePoster(
+        request("/api/editor/projects/x/poster/complete", { method: "POST" }),
         withId("x"),
       ),
       touchSession(request("/api/editor/projects/x/session", { method: "POST" }), withId("x")),
@@ -378,6 +389,49 @@ describe("editor projects API", () => {
     );
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({ code: "REVISION_CONFLICT", currentRevision: 1 });
+  });
+
+  it("takes the project cover from the editor", async () => {
+    const user = await signIn();
+    const project = await createProject(user.id, "Promo");
+    const base = `/api/editor/projects/${project.id}`;
+
+    const presigned = await presignPoster(
+      request(`${base}/poster/presign`, { method: "POST", body: { mimeType: "image/jpeg" } }),
+      withId(project.id),
+    );
+    expect(presigned.status).toBe(200);
+    const { url, r2Key, expiresIn } = await presigned.json();
+    uploaded.push(r2Key);
+    expect(expiresIn).toBe(300);
+
+    const put = await fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "image/jpeg" },
+      body: Buffer.from(mediaFile("jpg", 500)),
+    });
+    expect(put.status).toBe(200);
+
+    const completed = await completePoster(
+      request(`${base}/poster/complete`, { method: "POST", body: { r2Key } }),
+      withId(project.id),
+    );
+    expect(completed.status).toBe(200);
+    expect((await completed.json()).project).toMatchObject({ posterR2Key: r2Key });
+
+    const opened = await (await getProject(request(base), withId(project.id))).json();
+    expect(opened.project.posterR2Key).toBe(r2Key);
+
+    const wrongType = await presignPoster(
+      request(`${base}/poster/presign`, { method: "POST", body: { mimeType: "image/gif" } }),
+      withId(project.id),
+    );
+    const noKey = await completePoster(
+      request(`${base}/poster/complete`, { method: "POST", body: {} }),
+      withId(project.id),
+    );
+    expect(wrongType.status).toBe(400);
+    expect(noKey.status).toBe(400);
   });
 
   it("answers 400 when the revision is missing", async () => {
