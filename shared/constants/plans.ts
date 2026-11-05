@@ -2,6 +2,10 @@ export const PLAN_IDS = ["PLUS", "PRO", "MAX"] as const;
 
 export type PlanId = (typeof PLAN_IDS)[number];
 
+export const USAGE_KINDS = ["CHAT", "PIPELINE", "TRANSCRIBE", "AUTOMASK", "PROCESSING"] as const;
+
+export type UsageKind = (typeof USAGE_KINDS)[number];
+
 export type Plan = {
   id: PlanId;
   name: string;
@@ -39,7 +43,13 @@ export const PLANS: Record<PlanId, Plan> = {
 
 export const BILLING = {
   paymentFeeShare: 0.05,
-  costShare: 0.3,
+  usageCostShares: {
+    CHAT: 0.3,
+    PIPELINE: 0.3,
+    TRANSCRIBE: 0.3,
+    AUTOMASK: 0.3,
+    PROCESSING: 0.8,
+  } satisfies Record<UsageKind, number>,
   weeksPerMonth: 4.35,
   monthsPerYearPrice: 10,
   usageResetWeeksPerMonth: 4,
@@ -54,7 +64,11 @@ export function yearlyPriceMicroUsd(plan: Plan) {
 
 export function weeklyBudgetMicroUsd(plan: Plan) {
   const net = plan.monthlyPriceMicroUsd * (1 - BILLING.paymentFeeShare) - plan.storageCostMicroUsd;
-  return Math.floor((net / BILLING.weeksPerMonth) * BILLING.costShare);
+  return Math.floor(net / BILLING.weeksPerMonth);
+}
+
+export function usageChargeMicroUsd(kind: UsageKind, costMicroUsd: number) {
+  return Math.ceil(costMicroUsd / BILLING.usageCostShares[kind]);
 }
 
 export function containerReserveMicroUsd(plan: Plan) {

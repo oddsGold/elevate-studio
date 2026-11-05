@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   containerReserveMicroUsd,
   PLANS,
+  usageChargeMicroUsd,
   usageResetPriceMicroUsd,
   weeklyBudgetMicroUsd,
   yearlyPriceMicroUsd,
@@ -11,11 +12,37 @@ const usd = (microUsd: number) => microUsd / 1_000_000;
 
 describe("plans", () => {
   it.each([
+    ["PLUS", 12.96],
+    ["PRO", 25.92],
+    ["MAX", 51.15],
+  ] as const)("gives %s a weekly budget of about $%s", (id, expected) => {
+    expect(usd(weeklyBudgetMicroUsd(PLANS[id]))).toBeCloseTo(expected, 2);
+  });
+
+  it.each([
     ["PLUS", 3.89],
     ["PRO", 7.78],
     ["MAX", 15.34],
-  ] as const)("gives %s a weekly budget of about $%s", (id, expected) => {
-    expect(usd(weeklyBudgetMicroUsd(PLANS[id]))).toBeCloseTo(expected, 1);
+  ] as const)("lets %s spend about $%s of AI cost a week", (id, cost) => {
+    const charge = usageChargeMicroUsd("CHAT", cost * 1_000_000);
+    expect(charge / weeklyBudgetMicroUsd(PLANS[id])).toBeCloseTo(1, 2);
+  });
+
+  it("charges AI at cost / 0.3 and processing at cost / 0.8", () => {
+    expect(usageChargeMicroUsd("CHAT", 3_000_000)).toBe(10_000_000);
+    expect(usageChargeMicroUsd("TRANSCRIBE", 900)).toBe(3_000);
+    expect(usageChargeMicroUsd("PROCESSING", 220_000)).toBe(275_000);
+    expect(usageChargeMicroUsd("PROCESSING", 0)).toBe(0);
+  });
+
+  it("rounds a charge up to a whole micro-dollar", () => {
+    expect(usageChargeMicroUsd("CHAT", 1)).toBe(4);
+    expect(usageChargeMicroUsd("PROCESSING", 1)).toBe(2);
+  });
+
+  it("puts an hour of 1080p proxies at about 2% of a Plus week", () => {
+    const share = usageChargeMicroUsd("PROCESSING", 220_000) / weeklyBudgetMicroUsd(PLANS.PLUS);
+    expect(share).toBeCloseTo(0.021, 3);
   });
 
   it.each([
