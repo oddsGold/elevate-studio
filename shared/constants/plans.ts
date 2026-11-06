@@ -2,7 +2,14 @@ export const PLAN_IDS = ["PLUS", "PRO", "MAX"] as const;
 
 export type PlanId = (typeof PLAN_IDS)[number];
 
-export const USAGE_KINDS = ["CHAT", "PIPELINE", "TRANSCRIBE", "AUTOMASK", "PROCESSING"] as const;
+export const USAGE_KINDS = [
+  "CHAT",
+  "PIPELINE",
+  "TRANSCRIBE",
+  "AUTOMASK",
+  "PROXY",
+  "PREVIEW",
+] as const;
 
 export type UsageKind = (typeof USAGE_KINDS)[number];
 
@@ -48,8 +55,10 @@ export const BILLING = {
     PIPELINE: 0.3,
     TRANSCRIBE: 0.3,
     AUTOMASK: 0.3,
-    PROCESSING: 0.8,
+    PROXY: 0.8,
+    PREVIEW: 0.8,
   } satisfies Record<UsageKind, number>,
+  containerReserveKinds: ["PREVIEW"] satisfies UsageKind[],
   weeksPerMonth: 4.35,
   monthsPerYearPrice: 10,
   usageResetWeeksPerMonth: 4,

@@ -31,17 +31,17 @@ describe("plans", () => {
   it("charges AI at cost / 0.3 and processing at cost / 0.8", () => {
     expect(usageChargeMicroUsd("CHAT", 3_000_000)).toBe(10_000_000);
     expect(usageChargeMicroUsd("TRANSCRIBE", 900)).toBe(3_000);
-    expect(usageChargeMicroUsd("PROCESSING", 220_000)).toBe(275_000);
-    expect(usageChargeMicroUsd("PROCESSING", 0)).toBe(0);
+    expect(usageChargeMicroUsd("PROXY", 220_000)).toBe(275_000);
+    expect(usageChargeMicroUsd("PREVIEW", 0)).toBe(0);
   });
 
   it("rounds a charge up to a whole micro-dollar", () => {
     expect(usageChargeMicroUsd("CHAT", 1)).toBe(4);
-    expect(usageChargeMicroUsd("PROCESSING", 1)).toBe(2);
+    expect(usageChargeMicroUsd("PREVIEW", 1)).toBe(2);
   });
 
   it("puts an hour of 1080p proxies at about 2% of a Plus week", () => {
-    const share = usageChargeMicroUsd("PROCESSING", 220_000) / weeklyBudgetMicroUsd(PLANS.PLUS);
+    const share = usageChargeMicroUsd("PROXY", 220_000) / weeklyBudgetMicroUsd(PLANS.PLUS);
     expect(share).toBeCloseTo(0.021, 3);
   });
 
