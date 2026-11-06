@@ -158,7 +158,8 @@ enum UsageKind {
   PIPELINE
   TRANSCRIBE
   AUTOMASK
-  PROCESSING
+  PROXY
+  PREVIEW
 }
 
 enum UsageHoldStatus {
@@ -209,6 +210,7 @@ model UsageEntry {
   type              UsageEntryType
   kind              UsageKind?
   amountMicroUsd    BigInt
+  costMicroUsd      BigInt?
   usedAfterMicroUsd BigInt
   units             Json?
   createdAt         DateTime       @default(now())

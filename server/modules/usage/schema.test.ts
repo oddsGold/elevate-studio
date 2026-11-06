@@ -23,7 +23,7 @@ function createHold(userId: string, periodId: string, amountMicroUsd = 1_000n) {
     data: {
       userId,
       periodId,
-      kind: "PROCESSING",
+      kind: "PROXY",
       amountMicroUsd,
       expiresAt: new Date(Date.now() + 60_000),
     },
@@ -37,8 +37,9 @@ function createEntry(userId: string, periodId: string, holdId?: string) {
       periodId,
       holdId,
       type: "DEBIT",
-      kind: "PROCESSING",
+      kind: "PROXY",
       amountMicroUsd: 900n,
+      costMicroUsd: 720n,
       usedAfterMicroUsd: 900n,
       units: { seconds: 12 },
     },
@@ -112,18 +113,30 @@ describe("usage ledger tables", () => {
     });
   });
 
-  it("rejects negative amounts and debits without a kind", async () => {
+  it("rejects negative amounts and debits without a kind or a cost", async () => {
     const user = await createUser();
     const period = await createPeriod(user.id);
     const base = { userId: user.id, periodId: period.id, usedAfterMicroUsd: 0n };
 
     await expect(createHold(user.id, period.id, -1n)).rejects.toThrow(/usage_hold_amount_check/);
     await expect(
-      prisma.usageEntry.create({ data: { ...base, type: "DEBIT", amountMicroUsd: 10n } }),
+      prisma.usageEntry.create({
+        data: { ...base, type: "DEBIT", amountMicroUsd: 10n, costMicroUsd: 3n },
+      }),
     ).rejects.toThrow(/usage_entry_debit_check/);
     await expect(
       prisma.usageEntry.create({
-        data: { ...base, type: "DEBIT", kind: "CHAT", amountMicroUsd: -10n },
+        data: { ...base, type: "DEBIT", kind: "CHAT", amountMicroUsd: -10n, costMicroUsd: 3n },
+      }),
+    ).rejects.toThrow(/usage_entry_debit_check/);
+    await expect(
+      prisma.usageEntry.create({
+        data: { ...base, type: "DEBIT", kind: "CHAT", amountMicroUsd: 10n },
+      }),
+    ).rejects.toThrow(/usage_entry_debit_check/);
+    await expect(
+      prisma.usageEntry.create({
+        data: { ...base, type: "DEBIT", kind: "CHAT", amountMicroUsd: 10n, costMicroUsd: -3n },
       }),
     ).rejects.toThrow(/usage_entry_debit_check/);
     await expect(
