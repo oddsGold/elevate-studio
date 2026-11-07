@@ -8,7 +8,7 @@ import {
   weeklyBudgetMicroUsd,
 } from "@/shared/constants/plans";
 import { createUser, resetDatabase } from "@/test/db";
-import { releaseUsage, reserveUsage, settleUsage } from "./ledger";
+import { adjustUsage, expireStaleHolds, releaseUsage, reserveUsage, settleUsage } from "./ledger";
 import { currentUsagePeriod, WEEK_MS } from "./period";
 
 const billing = vi.hoisted(() => ({ enabled: true }));
@@ -388,5 +388,132 @@ describe("releaseUsage", () => {
 
   it("answers 404 for an unknown hold", async () => {
     await expect(releaseUsage("missing")).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe("expireStaleHolds", () => {
+  it("expires overdue holds of every user and leaves the rest", async () => {
+    const first = await subscriber();
+    const second = await subscriber();
+    const a = await reserve(first.id, "PROXY", 220_000);
+    const b = await reserve(second.id, "CHAT", 3);
+    const fresh = await reserve(second.id, "PREVIEW", 1_000, later(30 * 60 * 1000));
+
+    const result = await expireStaleHolds(later(HOUR_MS));
+
+    expect(result).toEqual({ expired: 2, weeks: 2 });
+    for (const id of [a.id, b.id]) {
+      expect((await prisma.usageHold.findUniqueOrThrow({ where: { id } })).status).toBe("EXPIRED");
+    }
+    expect((await prisma.usageHold.findUniqueOrThrow({ where: { id: fresh.id } })).status).toBe(
+      "RESERVED",
+    );
+    expect((await freshWeek(first.id)).heldMicroUsd).toBe(0n);
+    expect((await freshWeek(second.id)).heldMicroUsd).toBe(fresh.amountMicroUsd);
+  });
+
+  it("changes nothing when run again", async () => {
+    const user = await subscriber();
+    await reserve(user.id);
+    await expireStaleHolds(later(HOUR_MS));
+
+    expect(await expireStaleHolds(later(2 * HOUR_MS))).toEqual({ expired: 0, weeks: 0 });
+    expect((await freshWeek(user.id)).heldMicroUsd).toBe(0n);
+  });
+
+  it("keeps the sums right next to a new hold and a late result", async () => {
+    const user = await subscriber();
+    const old = await reserve(user.id, "PROXY", 220_000);
+    const other = await reserve(user.id, "PROXY", 220_000);
+
+    await Promise.all([
+      expireStaleHolds(later(HOUR_MS)),
+      expireStaleHolds(later(HOUR_MS)),
+      reserve(user.id, "CHAT", 3, later(HOUR_MS)),
+      settleUsage(old.id, { costMicroUsd: 220_000 }),
+    ]);
+
+    expect((await prisma.usageHold.findUniqueOrThrow({ where: { id: other.id } })).status).toBe(
+      "EXPIRED",
+    );
+    expect(await freshWeek(user.id)).toMatchObject({ usedMicroUsd: 275_000n, heldMicroUsd: 10n });
+  });
+});
+
+describe("adjustUsage", () => {
+  const adjust = (userId: string, amountMicroUsd: number, reason = "Proxy failed twice") =>
+    adjustUsage({ userId, amountMicroUsd, reason, adminId: "admin-1" }, NOW);
+
+  it("gives usage back and writes it to the log", async () => {
+    const user = await subscriber();
+    await useUpTo(user.id, 3_000_000n);
+
+    const entry = await adjust(user.id, -1_000_000);
+
+    expect(entry).toMatchObject({
+      type: "ADJUSTMENT",
+      kind: null,
+      amountMicroUsd: -1_000_000n,
+      usedAfterMicroUsd: 2_000_000n,
+      units: { reason: "Proxy failed twice", adminId: "admin-1", requestedMicroUsd: -1_000_000 },
+    });
+    expect((await freshWeek(user.id)).usedMicroUsd).toBe(2_000_000n);
+  });
+
+  it("gives back no more than was used this week", async () => {
+    const user = await subscriber();
+    await useUpTo(user.id, 300_000n);
+
+    const entry = await adjust(user.id, -5_000_000);
+
+    expect(entry).toMatchObject({ amountMicroUsd: -300_000n, usedAfterMicroUsd: 0n });
+    expect((await freshWeek(user.id)).usedMicroUsd).toBe(0n);
+  });
+
+  it("refuses a refund when nothing was used", async () => {
+    const user = await subscriber();
+
+    await expect(adjust(user.id, -1_000)).rejects.toMatchObject({
+      status: 409,
+      details: { code: "NOTHING_TO_REFUND" },
+    });
+    expect(await prisma.usageEntry.count()).toBe(0);
+  });
+
+  it("can add usage too", async () => {
+    const user = await subscriber();
+    await useUpTo(user.id, 100n);
+
+    const entry = await adjust(user.id, 2_500);
+
+    expect(entry).toMatchObject({ amountMicroUsd: 2_500n, usedAfterMicroUsd: 2_600n });
+  });
+
+  it("works while billing is off", async () => {
+    billing.enabled = false;
+    const user = await createUser();
+
+    const entry = await adjust(user.id, 1_000);
+
+    expect(entry.usedAfterMicroUsd).toBe(1_000n);
+  });
+
+  it("refuses a bad amount or a missing reason", async () => {
+    const user = await subscriber();
+
+    for (const amount of [0, 1.5, Number.NaN]) {
+      await expect(adjust(user.id, amount)).rejects.toBeInstanceOf(RangeError);
+    }
+    await expect(adjust(user.id, 1_000, "  ")).rejects.toBeInstanceOf(RangeError);
+    expect(await prisma.usageEntry.count()).toBe(0);
+  });
+
+  it("asks for a subscription when there is no week", async () => {
+    const user = await createUser();
+
+    await expect(adjust(user.id, 1_000)).rejects.toMatchObject({
+      status: 402,
+      details: { code: "SUBSCRIPTION_REQUIRED" },
+    });
   });
 });
