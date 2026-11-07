@@ -22,6 +22,15 @@ export type UsageSettlement = {
   units?: Prisma.InputJsonValue;
 };
 
+export type UsageAdjustment = {
+  userId: string;
+  amountMicroUsd: number;
+  reason: string;
+  adminId: string;
+};
+
+const STALE_WEEKS_PER_SWEEP = 500;
+
 function assertCost(costMicroUsd: number) {
   if (!Number.isSafeInteger(costMicroUsd) || costMicroUsd < 0) {
     throw new RangeError(`Invalid usage cost: ${costMicroUsd}`);
@@ -71,9 +80,9 @@ async function lockPeriod(tx: Tx, periodId: string) {
   await tx.$queryRaw`SELECT "id" FROM "usage_period" WHERE "id" = ${periodId} FOR UPDATE`;
 }
 
-async function expireHolds(tx: Tx, userId: string, now: Date) {
+async function expireHolds(tx: Tx, owner: { userId: string } | { periodId: string }, now: Date) {
   const expired = await tx.usageHold.updateManyAndReturn({
-    where: { userId, status: "RESERVED", expiresAt: { lte: now } },
+    where: { ...owner, status: "RESERVED", expiresAt: { lte: now } },
     data: { status: "EXPIRED" },
     select: { periodId: true, amountMicroUsd: true },
   });
@@ -87,6 +96,7 @@ async function expireHolds(tx: Tx, userId: string, now: Date) {
       data: { heldMicroUsd: { decrement: amount } },
     });
   }
+  return expired.length;
 }
 
 async function holdPeriodId(holdId: string) {
@@ -106,7 +116,7 @@ export async function reserveUsage(reservation: UsageReservation, now = new Date
 
   return prisma.$transaction(async (tx) => {
     await lockPeriodsForReserve(tx, userId, periodId, now);
-    await expireHolds(tx, userId, now);
+    await expireHolds(tx, { userId }, now);
     const period = await tx.usagePeriod.findUniqueOrThrow({ where: { id: periodId } });
     if (
       env.BILLING_ENABLED &&
@@ -187,5 +197,56 @@ export async function releaseUsage(holdId: string) {
       data: { heldMicroUsd: { decrement: hold.amountMicroUsd } },
     });
     return tx.usageHold.update({ where: { id: holdId }, data: { status: "RELEASED" } });
+  });
+}
+
+export async function expireStaleHolds(now = new Date()) {
+  const weeks = await prisma.usageHold.findMany({
+    where: { status: "RESERVED", expiresAt: { lte: now } },
+    distinct: ["periodId"],
+    select: { periodId: true },
+    take: STALE_WEEKS_PER_SWEEP,
+  });
+  let expired = 0;
+  for (const { periodId } of weeks) {
+    expired += await prisma.$transaction(async (tx) => {
+      await lockPeriod(tx, periodId);
+      return expireHolds(tx, { periodId }, now);
+    });
+  }
+  return { expired, weeks: weeks.length };
+}
+
+export async function adjustUsage(adjustment: UsageAdjustment, now = new Date()) {
+  const { userId, amountMicroUsd, adminId } = adjustment;
+  const reason = adjustment.reason.trim();
+  if (!Number.isSafeInteger(amountMicroUsd) || amountMicroUsd === 0) {
+    throw new RangeError(`Invalid usage adjustment: ${amountMicroUsd}`);
+  }
+  if (!reason || !adminId) throw new RangeError("A usage adjustment needs a reason and an admin");
+  const { id: periodId } = await usagePeriodOf(userId, now);
+
+  return prisma.$transaction(async (tx) => {
+    await lockPeriod(tx, periodId);
+    const { usedMicroUsd } = await tx.usagePeriod.findUniqueOrThrow({ where: { id: periodId } });
+    const requested = BigInt(amountMicroUsd);
+    const applied = requested < -usedMicroUsd ? -usedMicroUsd : requested;
+    if (applied === 0n) {
+      throw conflict("Nothing was used this week", { code: "NOTHING_TO_REFUND" });
+    }
+    const period = await tx.usagePeriod.update({
+      where: { id: periodId },
+      data: { usedMicroUsd: { increment: applied } },
+    });
+    return tx.usageEntry.create({
+      data: {
+        userId,
+        periodId,
+        type: "ADJUSTMENT",
+        amountMicroUsd: applied,
+        usedAfterMicroUsd: period.usedMicroUsd,
+        units: { reason, adminId, requestedMicroUsd: amountMicroUsd },
+      },
+    });
   });
 }
