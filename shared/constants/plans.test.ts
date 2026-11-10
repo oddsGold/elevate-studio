@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   containerReserveMicroUsd,
   PLANS,
+  processingCostMicroUsd,
   usageChargeMicroUsd,
   usageResetPriceMicroUsd,
   weeklyBudgetMicroUsd,
@@ -43,6 +44,16 @@ describe("plans", () => {
   it("puts an hour of 1080p proxies at about 2% of a Plus week", () => {
     const share = usageChargeMicroUsd("PROXY", 220_000) / weeklyBudgetMicroUsd(PLANS.PLUS);
     expect(share).toBeCloseTo(0.021, 3);
+  });
+
+  it("puts 38.5 minutes of Runpod 8v at about $0.22, the measured hour of 1080p proxies", () => {
+    expect(usd(processingCostMicroUsd("RUNPOD_CPU5C_8", 38.5 * 60))).toBeCloseTo(0.22, 2);
+  });
+
+  it("rounds a machine cost up to a whole micro-dollar and never below zero", () => {
+    expect(processingCostMicroUsd("CLOUDFLARE_STANDARD_2", 10)).toBe(360);
+    expect(processingCostMicroUsd("CLOUDFLARE_STANDARD_2", 0.01)).toBe(1);
+    expect(processingCostMicroUsd("RUNPOD_CPU5C_8", -5)).toBe(0);
   });
 
   it.each([

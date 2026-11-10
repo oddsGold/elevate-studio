@@ -5,6 +5,7 @@ import { MAX_JOB_ATTEMPTS } from "./complete";
 import { type DispatchedJob, dispatchJobs, mediaWorkerConfigured, runsOnRunpod } from "./dispatch";
 import { purgeProxyRanges } from "./range";
 import { cancelRunpodJob, runpodConfigured, runpodJobAlive } from "./runpod";
+import { closeJobUsage } from "./usage";
 
 export const REDISPATCH_AFTER_MS = 2 * 60_000;
 export const QUEUED_LIMIT_MS = 2 * 3600_000;
@@ -39,16 +40,17 @@ export async function sweepProcessingJobs(now = new Date()) {
     select: { id: true, runpodJobId: true },
   });
   await Promise.all(orphaned.map((job) => cancelRunpodJob(job.runpodJobId!)));
-  const cancelled = await prisma.processingJob.updateMany({
+  const cancelled = await prisma.processingJob.updateManyAndReturn({
     where: {
       status: { in: ACTIVE },
       asset: { deletedAt: { not: null } },
       OR: [{ status: "QUEUED" }, { id: { in: orphaned.map((job) => job.id) } }],
     },
     data: { status: "CANCELLED", finishedAt: now },
+    select: { id: true },
   });
 
-  const neverPickedUp = await prisma.processingJob.updateMany({
+  const neverPickedUp = await prisma.processingJob.updateManyAndReturn({
     where: {
       status: "QUEUED",
       createdAt: { lt: before(QUEUED_LIMIT_MS) },
@@ -59,6 +61,7 @@ export async function sweepProcessingJobs(now = new Date()) {
       error: "Media worker did not pick up the job",
       finishedAt: now,
     },
+    select: { id: true },
   });
 
   const silent = {
@@ -74,15 +77,21 @@ export async function sweepProcessingJobs(now = new Date()) {
   });
   await Promise.all(stale.map((job) => cancelRunpodJob(job.runpodJobId!)));
 
-  const retried = await prisma.processingJob.updateMany({
+  const retried = await prisma.processingJob.updateManyAndReturn({
     where: { ...silent, attempts: { lt: MAX_JOB_ATTEMPTS } },
     data: { status: "QUEUED", error: STOPPED_RESPONDING, runpodJobId: null },
+    select: { id: true },
   });
 
-  const stoppedResponding = await prisma.processingJob.updateMany({
+  const stoppedResponding = await prisma.processingJob.updateManyAndReturn({
     where: silent,
     data: { status: "FAILED", error: STOPPED_RESPONDING, finishedAt: now },
+    select: { id: true },
   });
+  await closeJobUsage(
+    [...cancelled, ...neverPickedUp, ...retried, ...stoppedResponding].map((job) => job.id),
+    now,
+  );
 
   const waiting = await prisma.$queryRaw<WaitingJob[]>`
     UPDATE "processing_job" SET "dispatchedAt" = ${now}, "updatedAt" = ${new Date()}
@@ -101,9 +110,9 @@ export async function sweepProcessingJobs(now = new Date()) {
 
   return {
     enabled: true,
-    cancelled: cancelled.count,
-    failed: neverPickedUp.count + stoppedResponding.count,
-    retried: retried.count,
+    cancelled: cancelled.length,
+    failed: neverPickedUp.length + stoppedResponding.length,
+    retried: retried.length,
     resent: sent.length,
     unsent: due.length - sent.length,
     queuedInRunpod: waiting.length - due.length,

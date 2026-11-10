@@ -3,9 +3,11 @@ import { prisma } from "@/server/db";
 import { env } from "@/server/env";
 import type { ProcessingJobStatus, ProcessingJobType } from "@/server/generated/prisma/client";
 import { createProject } from "@/server/modules/projects";
+import { processingCostMicroUsd } from "@/shared/constants/plans";
 import { createUser, resetDatabase } from "@/test/db";
 import { MAX_JOB_ATTEMPTS } from "./complete";
 import { RUNPOD_API_URL } from "./runpod";
+import { reserveJobUsage } from "./usage";
 import {
   QUEUED_LIMIT_MS,
   REDISPATCH_AFTER_MS,
@@ -264,6 +266,27 @@ describe("sweepProcessingJobs", () => {
     expect(sent).toEqual([]);
   });
 
+  it("gives back the money held for jobs whose worker went silent", async () => {
+    const asset = await createAsset();
+    const retried = await createJob(asset, {
+      status: "RUNNING",
+      startedAt: ago(SILENCE_LIMIT_MS + MINUTE),
+    });
+    const failed = await createJob(asset, {
+      status: "RUNNING",
+      startedAt: ago(SILENCE_LIMIT_MS + MINUTE),
+      attempts: MAX_JOB_ATTEMPTS,
+    });
+    for (const job of [retried, failed]) {
+      await reserveJobUsage({ ...job, mediaMs: null });
+    }
+
+    expect(await sweepProcessingJobs(NOW)).toMatchObject({ retried: 1, failed: 1 });
+    const holds = await prisma.usageHold.findMany({ where: { userId: asset.ownerId } });
+    expect(holds.map((hold) => hold.status)).toEqual(["RELEASED", "RELEASED"]);
+    expect(await prisma.usageEntry.count()).toBe(0);
+  });
+
   it("cancels waiting jobs of deleted files instead of sending them", async () => {
     const asset = await createAsset(ago(MINUTE));
     const job = await createJob(asset, { dispatchedAt: ago(REDISPATCH_AFTER_MS + MINUTE) });
@@ -408,6 +431,26 @@ describe("sweepProcessingJobs", () => {
       expect(await sweepProcessingJobs(NOW)).toMatchObject({ cancelled: 1 });
       expect(runpodCalls).toEqual([{ method: "POST", path: "/cancel/rp-1" }]);
       expect((await reload(running.id)).status).toBe("CANCELLED");
+    });
+
+    it("charges the minute a Runpod job of a deleted file had worked", async () => {
+      const asset = await createAsset(ago(MINUTE));
+      const running = await proxyJob(asset, {
+        status: "RUNNING",
+        startedAt: ago(MINUTE),
+        heartbeatAt: ago(MINUTE),
+        runpodJobId: "rp-1",
+      });
+      await reserveJobUsage({ ...running, mediaMs: null });
+
+      await sweepProcessingJobs(NOW);
+
+      expect(
+        await prisma.usageEntry.findFirstOrThrow({ where: { jobId: running.id } }),
+      ).toMatchObject({
+        costMicroUsd: BigInt(processingCostMicroUsd("RUNPOD_CPU5C_8", 60)),
+        units: { seconds: 60, jobStatus: "CANCELLED" },
+      });
     });
   });
 

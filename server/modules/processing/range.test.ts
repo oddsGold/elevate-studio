@@ -11,7 +11,10 @@ import { deleteProjectAssetProxyRange, dropProxyRanges, queueProxyRange } from "
 import { MAX_PROXY_RANGES, PURGE_MARGIN_MS, purgeProxyRanges, RANGE_PADDING_MS } from "./range";
 import { cancelRunpodJob } from "./runpod";
 
-vi.mock("./dispatch", () => ({ dispatchJobs: vi.fn() }));
+vi.mock("./dispatch", async (original) => ({
+  ...(await original<typeof import("./dispatch")>()),
+  dispatchJobs: vi.fn(),
+}));
 vi.mock("./runpod", async (original) => ({
   ...(await original<typeof import("./runpod")>()),
   cancelRunpodJob: vi.fn(),
