@@ -16,6 +16,7 @@ import {
 import { assetDerivedKey, presignGet, presignPut } from "@/server/storage";
 import { jobClaimSchema, PROXY_OUTPUTS, type ProxyOutput } from "@/shared/schemas/processing";
 import { PROCESSING_OUTPUTS } from "./complete";
+import { closeJobUsage, reserveJobUsage } from "./usage";
 
 export const CLAIM_LINK_TTL_SECONDS = 3 * 3600;
 
@@ -95,6 +96,7 @@ export async function claimProcessingJobs(input: unknown) {
       where: { id: { in: active.map((job) => job.id) }, status: { in: ACTIVE } },
       data: { status: "CANCELLED", finishedAt: new Date() },
     });
+    await closeJobUsage(active.map((job) => job.id));
     return { asset: file, source: null, jobs: [] };
   }
 
@@ -109,11 +111,42 @@ export async function claimProcessingJobs(input: unknown) {
     where: { id: { in: claimable.map((job) => job.id) }, status: { in: ACTIVE } },
     data: { status: "RUNNING", startedAt: now, heartbeatAt: now, attempts: { increment: 1 } },
   });
-  const claimed = await prisma.processingJob.findMany({
+  const running = await prisma.processingJob.findMany({
     where: { id: { in: claimable.map((job) => job.id) }, status: "RUNNING" },
     orderBy: { createdAt: "asc" },
-    select: { id: true, type: true, full: true, proxyRange: true },
+    select: {
+      id: true,
+      type: true,
+      full: true,
+      userId: true,
+      projectId: true,
+      proxyRange: true,
+    },
   });
+  const refusals = await Promise.all(
+    running.map((job) =>
+      reserveJobUsage(
+        {
+          ...job,
+          mediaMs: job.proxyRange
+            ? job.proxyRange.endMs - job.proxyRange.startMs
+            : asset.durationMs,
+        },
+        now,
+      ),
+    ),
+  );
+  await Promise.all(
+    running.map((job, i) =>
+      refusals[i]
+        ? prisma.processingJob.updateMany({
+            where: { id: job.id, status: "RUNNING" },
+            data: { status: "FAILED", error: refusals[i], finishedAt: new Date() },
+          })
+        : null,
+    ),
+  );
+  const claimed = running.filter((_, i) => !refusals[i]);
   if (claimed.length === 0) return { asset: file, source: null, jobs: [] };
   const audioMaker = claimed.some((job) => job.type === "PROXY_RANGE")
     ? await audioCopyMaker(asset)

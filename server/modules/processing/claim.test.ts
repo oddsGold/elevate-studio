@@ -8,7 +8,10 @@ import { deleteObjects, presignPut } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
 import { claimProcessingJobs, completeProcessingJob, processingOutputKey } from "./index";
 
-vi.mock("./dispatch", () => ({ dispatchJobs: vi.fn() }));
+vi.mock("./dispatch", async (original) => ({
+  ...(await original<typeof import("./dispatch")>()),
+  dispatchJobs: vi.fn(),
+}));
 
 const written: string[] = [];
 

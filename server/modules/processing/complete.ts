@@ -21,6 +21,7 @@ import {
   type ProxyOutput,
 } from "@/shared/schemas/processing";
 import { dropProxyRanges } from "./range";
+import { closeJobUsage } from "./usage";
 
 export const PROCESSING_OUTPUTS: Partial<
   Record<ProcessingJobType, (typeof PROCESSED_FILES)[keyof typeof PROCESSED_FILES]>
@@ -144,6 +145,12 @@ async function completeRangeJob(
 }
 
 export async function completeProcessingJob(jobId: string, input: unknown) {
+  const finished = await finishProcessingJob(jobId, input);
+  await closeJobUsage([finished.id]);
+  return finished;
+}
+
+async function finishProcessingJob(jobId: string, input: unknown) {
   const result = jobCompleteSchema.parse(input);
   const job = await prisma.processingJob.findUnique({
     where: { id: jobId },

@@ -10,7 +10,10 @@ import { POST as complete } from "./[id]/complete/route";
 import { POST as claim } from "./claim/route";
 import { POST as heartbeat } from "./heartbeat/route";
 
-vi.mock("@/server/modules/processing/dispatch", () => ({ dispatchJobs: vi.fn() }));
+vi.mock("@/server/modules/processing/dispatch", async (original) => ({
+  ...(await original<typeof import("@/server/modules/processing/dispatch")>()),
+  dispatchJobs: vi.fn(),
+}));
 
 const SECRET = "processing-secret-for-tests-0123456789";
 const now = () => Math.floor(Date.now() / 1000);

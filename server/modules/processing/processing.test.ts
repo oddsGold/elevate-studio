@@ -18,7 +18,10 @@ import {
   requestProjectAssetProxies,
 } from "./index";
 
-vi.mock("./dispatch", () => ({ dispatchJobs: vi.fn() }));
+vi.mock("./dispatch", async (original) => ({
+  ...(await original<typeof import("./dispatch")>()),
+  dispatchJobs: vi.fn(),
+}));
 
 const dispatched = vi.mocked(dispatchJobs);
 const uploaded: string[] = [];

@@ -15,7 +15,10 @@ import { completeProcessingJob, processingOutputKey } from "./index";
 import { PURGE_MARGIN_MS, purgeProxyRanges } from "./range";
 import { signProcessingRequest, verifyProcessingRequest } from "./signature";
 
-vi.mock("./dispatch", () => ({ dispatchJobs: vi.fn() }));
+vi.mock("./dispatch", async (original) => ({
+  ...(await original<typeof import("./dispatch")>()),
+  dispatchJobs: vi.fn(),
+}));
 
 const written: string[] = [];
 

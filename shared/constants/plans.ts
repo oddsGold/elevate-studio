@@ -67,6 +67,17 @@ export const BILLING = {
   trialDays: 7,
 } as const;
 
+export const PROCESSING_MACHINES = {
+  RUNPOD_CPU5C_8: { name: "runpod-cpu5c-8-16", microUsdPerSecond: 95 },
+  CLOUDFLARE_STANDARD_2: { name: "cloudflare-standard-2", microUsdPerSecond: 36 },
+} as const;
+
+export type ProcessingMachine = keyof typeof PROCESSING_MACHINES;
+
+export function processingCostMicroUsd(machine: ProcessingMachine, seconds: number) {
+  return Math.ceil(Math.max(0, seconds) * PROCESSING_MACHINES[machine].microUsdPerSecond);
+}
+
 export function yearlyPriceMicroUsd(plan: Plan) {
   return plan.monthlyPriceMicroUsd * BILLING.monthsPerYearPrice;
 }

@@ -8,6 +8,7 @@ import { deleteObjects } from "@/server/storage";
 import { CLAIM_LINK_TTL_SECONDS } from "./claim";
 import { dispatchJobs } from "./dispatch";
 import { cancelRunpodJob, runpodConfigured } from "./runpod";
+import { closeJobUsage } from "./usage";
 
 export const RANGE_PADDING_MS = 5_000;
 export const MAX_PROXY_RANGES = 20;
@@ -138,7 +139,11 @@ export async function dropProxyRanges(
         deletedAt: null,
         ...(rangeIds ? { id: { in: rangeIds } } : {}),
       },
-      select: { id: true, sizeBytes: true, job: { select: { status: true, runpodJobId: true } } },
+      select: {
+        id: true,
+        sizeBytes: true,
+        job: { select: { id: true, status: true, runpodJobId: true } },
+      },
     });
     if (ranges.length === 0) return [];
     const ids = ranges.map((range) => range.id);
@@ -177,6 +182,7 @@ export async function dropProxyRanges(
       .filter((range) => range.job?.runpodJobId && ACTIVE.includes(range.job.status))
       .map((range) => cancelRunpodJob(range.job!.runpodJobId!)),
   );
+  await closeJobUsage(dropped.flatMap((range) => (range.job ? [range.job.id] : [])));
   try {
     await deleteObjects(dropped.flatMap((range) => proxyRangeKeys(asset, range.id)));
   } catch (err) {
