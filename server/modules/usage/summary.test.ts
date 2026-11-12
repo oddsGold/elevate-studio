@@ -7,6 +7,7 @@ import {
   usageChargeMicroUsd,
   weeklyBudgetMicroUsd,
 } from "@/shared/constants/plans";
+import { createProject } from "@/server/modules/projects";
 import { createUser, resetDatabase } from "@/test/db";
 import { adjustUsage, reserveUsage, settleUsage } from "./ledger";
 import { currentUsagePeriod, WEEK_MS } from "./period";
@@ -137,6 +138,50 @@ describe("getUsageSummary", () => {
       { type: "DEBIT", kind: "PROXY", jobType: "PROXY" },
     ]);
     expect(recent[1].share).toBeCloseTo(usageChargeMicroUsd("PROXY", 80_000) / BUDGET, 9);
+  });
+
+  it("names the file of each entry, from the entry itself or else from its job", async () => {
+    const user = await subscriber();
+    const project = await createProject(user.id, "Promo");
+    const asset = await prisma.asset.create({
+      data: {
+        projectId: project.id,
+        ownerId: user.id,
+        uploadedById: user.id,
+        kind: "VIDEO",
+        originalName: "Old clip.mov",
+        mimeType: "video/quicktime",
+        sizeBytes: 1234n,
+        sourceKey: `u/${user.id}/p/${project.id}/assets/old.mov`,
+        status: "READY",
+      },
+    });
+    const job = await prisma.processingJob.create({
+      data: { assetId: asset.id, projectId: project.id, userId: user.id, type: "PROXY" },
+    });
+    const named = await reserveUsage(
+      { userId: user.id, kind: "PREVIEW", costMicroUsd: 100, ttlMs: DAY_MS, jobId: "gone" },
+      NOW,
+    );
+    await settleUsage(named.id, {
+      costMicroUsd: 100,
+      units: { jobType: "THUMBNAIL", assetName: "Named.mp4" },
+    });
+    const old = await reserveUsage(
+      { userId: user.id, kind: "PROXY", costMicroUsd: 100, ttlMs: DAY_MS, jobId: job.id },
+      NOW,
+    );
+    await settleUsage(old.id, { costMicroUsd: 100, units: { jobType: "PROXY" } });
+    await adjustUsage({ userId: user.id, amountMicroUsd: 1, reason: "r", adminId: "a" }, NOW);
+
+    const names = async () =>
+      (await getUsageSummary(user.id, { now: NOW, recent: true })).recent.map(
+        (entry) => entry.assetName,
+      );
+
+    expect(await names()).toEqual([null, "Old clip.mov", "Named.mp4"]);
+    await prisma.asset.delete({ where: { id: asset.id } });
+    expect(await names()).toEqual([null, null, "Named.mp4"]);
   });
 
   it(`keeps the list to the latest ${RECENT_ENTRIES} entries`, async () => {

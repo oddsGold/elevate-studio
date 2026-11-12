@@ -16,6 +16,7 @@ export type UsageSummaryEntry = {
   kind: UsageKind | null;
   share: number;
   jobType: string | null;
+  assetName: string | null;
 };
 
 export type UsageSummary = {
@@ -131,21 +132,35 @@ async function recentEntries(period: UsagePeriod) {
       kind: true,
       amountMicroUsd: true,
       units: true,
+      jobId: true,
     },
   });
+  const unnamed = entries
+    .filter((entry) => entry.jobId && !unitText(entry.units, "assetName"))
+    .map((entry) => entry.jobId!);
+  const jobs = unnamed.length
+    ? await prisma.processingJob.findMany({
+        where: { id: { in: unnamed } },
+        select: { id: true, asset: { select: { originalName: true } } },
+      })
+    : [];
+  const names = new Map(jobs.map((job) => [job.id, job.asset.originalName]));
   return entries.map((entry): UsageSummaryEntry => ({
     id: entry.id,
     at: entry.createdAt,
     type: entry.type,
     kind: entry.kind,
     share: shareOf(entry.amountMicroUsd, period),
-    jobType: jobTypeOf(entry.units),
+    jobType: unitText(entry.units, "jobType"),
+    assetName:
+      unitText(entry.units, "assetName") ?? (entry.jobId ? names.get(entry.jobId) : null) ?? null,
   }));
 }
 
-function jobTypeOf(units: unknown) {
-  if (!units || typeof units !== "object" || !("jobType" in units)) return null;
-  return typeof units.jobType === "string" ? units.jobType : null;
+function unitText(units: unknown, key: string) {
+  if (!units || typeof units !== "object" || !(key in units)) return null;
+  const value = (units as Record<string, unknown>)[key];
+  return typeof value === "string" ? value : null;
 }
 
 export function toEditorUsageDTO(summary: UsageSummary) {
