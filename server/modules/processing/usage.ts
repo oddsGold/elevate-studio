@@ -109,6 +109,7 @@ export async function closeJobUsage(jobIds: string[], now = new Date()) {
       status: true,
       startedAt: true,
       finishedAt: true,
+      asset: { select: { originalName: true } },
     },
   });
   const byId = new Map(jobs.map((job) => [job.id, job]));
@@ -130,6 +131,7 @@ export async function closeJobUsage(jobIds: string[], now = new Date()) {
         microUsdPerSecond: PROCESSING_MACHINES[machine].microUsdPerSecond,
         jobType: job.type,
         jobStatus: job.status,
+        assetName: job.asset.originalName,
       },
     });
   }

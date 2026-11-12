@@ -187,6 +187,7 @@ describe("processing usage", () => {
         microUsdPerSecond: 95,
         jobType: "PROXY",
         jobStatus: "DEFERRED",
+        assetName: "Clip.mp4",
       },
     });
     const period = await prisma.usagePeriod.findUniqueOrThrow({ where: { id: hold.periodId } });

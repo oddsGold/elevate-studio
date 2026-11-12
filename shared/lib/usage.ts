@@ -1,10 +1,18 @@
 import type { UsageKind } from "@/shared/constants/plans";
 
+function decimalsFor(percent: number) {
+  if (percent >= 10) return 0;
+  if (percent >= 1) return 1;
+  return 2;
+}
+
 export function formatShare(share: number) {
   if (share === 0) return "0%";
-  if (share > 0 && share < 0.01) return "<1%";
-  if (share < 0 && share > -0.01) return ">-1%";
-  return `${Math.trunc(share * 100)}%`;
+  const percent = Math.abs(share) * 100;
+  if (percent < 0.01) return share < 0 ? ">-0.01%" : "<0.01%";
+  const scale = 10 ** decimalsFor(percent);
+  const shown = Math.trunc(Math.round(percent * scale * 1e6) / 1e6) / scale;
+  return `${share < 0 ? "-" : ""}${shown}%`;
 }
 
 const AI_KINDS: UsageKind[] = ["CHAT", "PIPELINE", "TRANSCRIBE", "AUTOMASK"];

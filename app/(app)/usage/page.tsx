@@ -97,11 +97,16 @@ export default async function UsagePage() {
               <ul className="border-border divide-border divide-y rounded-lg border">
                 {usage.recent.map((entry) => (
                   <li key={entry.id} className="flex items-baseline gap-4 px-4 py-3">
-                    <span className="flex-1">{usageEntryLabel(entry)}</span>
-                    <span className="text-muted text-sm">
+                    <span className="min-w-0 flex-1 truncate" title={entry.assetName ?? undefined}>
+                      {usageEntryLabel(entry)}
+                      {entry.assetName && <span className="text-muted"> · {entry.assetName}</span>}
+                    </span>
+                    <span className="text-muted shrink-0 text-sm">
                       <LocalTime iso={entry.at.toISOString()} />
                     </span>
-                    <span className="text-muted w-14 text-right">{formatShare(entry.share)}</span>
+                    <span className="text-muted w-16 shrink-0 text-right">
+                      {formatShare(entry.share)}
+                    </span>
                   </li>
                 ))}
               </ul>
