@@ -37,7 +37,10 @@ function assertCost(costMicroUsd: number) {
   }
 }
 
-function limitFor(period: UsagePeriod, kind: UsageKind) {
+export function usageLimitFor(
+  period: Pick<UsagePeriod, "budgetMicroUsd" | "containerReserveMicroUsd">,
+  kind: UsageKind,
+) {
   const reserveKinds: readonly UsageKind[] = BILLING.containerReserveKinds;
   return reserveKinds.includes(kind)
     ? period.budgetMicroUsd
@@ -120,7 +123,7 @@ export async function reserveUsage(reservation: UsageReservation, now = new Date
     const period = await tx.usagePeriod.findUniqueOrThrow({ where: { id: periodId } });
     if (
       env.BILLING_ENABLED &&
-      period.usedMicroUsd + period.heldMicroUsd >= limitFor(period, kind)
+      period.usedMicroUsd + period.heldMicroUsd >= usageLimitFor(period, kind)
     ) {
       throw paymentRequired("Weekly usage limit reached", { code: "USAGE_LIMIT_REACHED" });
     }
