@@ -118,6 +118,7 @@ export async function claimProcessingJobs(input: unknown) {
       id: true,
       type: true,
       full: true,
+      billable: true,
       userId: true,
       projectId: true,
       proxyRange: true,
@@ -125,15 +126,17 @@ export async function claimProcessingJobs(input: unknown) {
   });
   const refusals = await Promise.all(
     running.map((job) =>
-      reserveJobUsage(
-        {
-          ...job,
-          mediaMs: job.proxyRange
-            ? job.proxyRange.endMs - job.proxyRange.startMs
-            : asset.durationMs,
-        },
-        now,
-      ),
+      job.billable
+        ? reserveJobUsage(
+            {
+              ...job,
+              mediaMs: job.proxyRange
+                ? job.proxyRange.endMs - job.proxyRange.startMs
+                : asset.durationMs,
+            },
+            now,
+          )
+        : null,
     ),
   );
   await Promise.all(

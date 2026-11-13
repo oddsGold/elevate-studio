@@ -55,7 +55,11 @@ export function paddedRange(
   return { startMs, endMs };
 }
 
-export async function queueProxyRange(asset: Asset, request: { inMs: number; outMs: number }) {
+export async function queueProxyRange(
+  asset: Asset,
+  request: { inMs: number; outMs: number },
+  { billable = true }: { billable?: boolean } = {},
+) {
   if (asset.kind !== "VIDEO") {
     throw badRequest("Only video files have proxies", { code: "NOT_A_VIDEO" });
   }
@@ -102,6 +106,7 @@ export async function queueProxyRange(asset: Asset, request: { inMs: number; out
         userId: asset.ownerId,
         type: "PROXY_RANGE",
         proxyRangeId: range.id,
+        billable,
       },
       select: { id: true, assetId: true, type: true },
     });

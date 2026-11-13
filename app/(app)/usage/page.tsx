@@ -1,15 +1,15 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { getUsageSummary } from "@/server/modules/usage/summary";
-import { requireSession } from "@/server/session";
+import { requireUser } from "@/server/session";
 import { LocalTime } from "@/shared/components/shared/local-time";
 import { formatShare, usageEntryLabel, usageGroups } from "@/shared/lib/usage";
 
 export const metadata: Metadata = { title: "Usage" };
 
 export default async function UsagePage() {
-  const session = await requireSession();
-  const usage = await getUsageSummary(session.user.id, { recent: true });
+  const viewer = await requireUser();
+  const usage = await getUsageSummary(viewer.userId, { recent: true });
   const used = Math.min(usage.usedShare, 1);
   const held = Math.min(usage.heldShare, 1 - used);
 

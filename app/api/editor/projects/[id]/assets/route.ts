@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { authedRoute } from "@/server/http/route";
+import { projectRoute } from "@/server/http/route";
 import { listProjectAssets } from "@/server/modules/assets";
 
 type Params = { id: string };
 
-export const GET = authedRoute<Params>(async (_req, { params, session }) => {
+export const GET = projectRoute<Params>(async (_req, { params, userId }) => {
   const { id } = await params;
-  return NextResponse.json({ assets: await listProjectAssets(session.user.id, id) });
+  return NextResponse.json({ assets: await listProjectAssets(userId, id) });
 });

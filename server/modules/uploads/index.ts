@@ -65,7 +65,13 @@ async function requirePendingUpload(userId: string, uploadId: string) {
   return upload;
 }
 
-export async function presignUpload(userId: string, input: unknown) {
+type UploadOptions = { unlimited?: boolean };
+
+export async function presignUpload(
+  userId: string,
+  input: unknown,
+  { unlimited = false }: UploadOptions = {},
+) {
   const { filename, mimeType, fileSize, targetId } = uploadPresignSchema.parse(input);
   if (fileSize > MAX_UPLOAD_BYTES) {
     throw payloadTooLarge("File too large", { code: "FILE_TOO_LARGE", maxSize: MAX_UPLOAD_BYTES });
@@ -79,7 +85,7 @@ export async function presignUpload(userId: string, input: unknown) {
   }
 
   const project = await requireOwnedProject(userId, targetId);
-  assertStorageAvailable(await getAccess(userId), BigInt(fileSize));
+  if (!unlimited) assertStorageAvailable(await getAccess(userId), BigInt(fileSize));
 
   const multipart = fileSize > SINGLE_UPLOAD_MAX_BYTES;
   const partCount = multipart ? Math.ceil(fileSize / UPLOAD_PART_BYTES) : null;
@@ -206,7 +212,11 @@ async function assembleParts(
   }
 }
 
-export async function completeUpload(userId: string, input: unknown) {
+export async function completeUpload(
+  userId: string,
+  input: unknown,
+  { unlimited = false }: UploadOptions = {},
+) {
   const { uploadId, parts } = uploadCompleteSchema.parse(input);
   const upload = await requirePendingUpload(userId, uploadId);
   const { asset } = upload;
@@ -245,11 +255,13 @@ export async function completeUpload(userId: string, input: unknown) {
     });
   }
 
-  try {
-    assertStorageAvailable(await getAccess(asset.ownerId), upload.sizeBytes);
-  } catch (err) {
-    await failUpload(upload.id, asset.id, upload.r2Key);
-    throw err;
+  if (!unlimited) {
+    try {
+      assertStorageAvailable(await getAccess(asset.ownerId), upload.sizeBytes);
+    } catch (err) {
+      await failUpload(upload.id, asset.id, upload.r2Key);
+      throw err;
+    }
   }
 
   const completed = await prisma.$transaction(async (tx) => {
@@ -272,7 +284,7 @@ export async function completeUpload(userId: string, input: unknown) {
   if (!completed) throw conflict("Upload is no longer pending", { code: "UPLOAD_NOT_PENDING" });
 
   try {
-    await queueAssetProcessing(asset);
+    await queueAssetProcessing(asset, undefined, { billable: !unlimited });
   } catch (err) {
     console.error(`Failed to queue processing of asset ${asset.id}:`, err);
   }

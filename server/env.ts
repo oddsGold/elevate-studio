@@ -37,6 +37,17 @@ const schema = z
     CRON_SECRET: optional.pipe(
       z.string().min(32, "CRON_SECRET must be at least 32 characters").optional(),
     ),
+    SERVICE_ACCOUNT_ID: optional,
+    SERVICE_ACCOUNT_EMAIL: optional.pipe(z.email().toLowerCase().optional()),
+    SERVICE_ACCOUNT_PASSWORD_HASH: optional.pipe(
+      z
+        .string()
+        .regex(
+          /^[0-9a-f]{32}:[0-9a-f]{128}$/,
+          "SERVICE_ACCOUNT_PASSWORD_HASH must come from pnpm service-account:hash",
+        )
+        .optional(),
+    ),
   })
   .refine((value) => Boolean(value.TURNSTILE_SITE_KEY) === Boolean(value.TURNSTILE_SECRET_KEY), {
     path: ["TURNSTILE_SECRET_KEY"],
@@ -54,6 +65,21 @@ const schema = z
     path: ["PROCESSING_HMAC_SECRET"],
     message: "RUNPOD_API_KEY needs PROCESSING_HMAC_SECRET",
   })
+  .refine(
+    (value) =>
+      new Set(
+        [
+          value.SERVICE_ACCOUNT_ID,
+          value.SERVICE_ACCOUNT_EMAIL,
+          value.SERVICE_ACCOUNT_PASSWORD_HASH,
+        ].map(Boolean),
+      ).size === 1,
+    {
+      path: ["SERVICE_ACCOUNT_ID"],
+      message:
+        "SERVICE_ACCOUNT_ID, SERVICE_ACCOUNT_EMAIL and SERVICE_ACCOUNT_PASSWORD_HASH must be set together",
+    },
+  )
   .refine(
     (value) =>
       new Set(

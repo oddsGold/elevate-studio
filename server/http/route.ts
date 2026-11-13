@@ -1,7 +1,6 @@
 import "server-only";
 import { createHash, timingSafeEqual } from "node:crypto";
 import type { NextRequest } from "next/server";
-import { auth, type Session } from "@/server/auth";
 import { env } from "@/server/env";
 import {
   badRequest,
@@ -15,6 +14,7 @@ import {
   TIMESTAMP_HEADER,
   verifyProcessingRequest,
 } from "@/server/modules/processing/signature";
+import { actingUserId, viewerFrom, type Viewer } from "@/server/viewer";
 
 type Params = Record<string, string | string[]>;
 type RouteContext<P extends Params> = { params: Promise<P> };
@@ -37,14 +37,23 @@ export function route<P extends Params = Params>(handler: Handler<P>) {
 type AuthOptions = { role?: "ADMIN" };
 
 export function authedRoute<P extends Params = Params>(
-  handler: Handler<P, { session: Session }>,
+  handler: Handler<P, { viewer: Viewer }>,
   options: AuthOptions = {},
 ) {
   return route<P>(async (req, ctx) => {
-    const session = await auth.api.getSession({ headers: req.headers });
-    if (!session) throw unauthorized();
-    if (options.role && session.user.role !== options.role) throw forbidden();
-    return handler(req, { ...ctx, session });
+    const viewer = await viewerFrom(req.headers);
+    if (!viewer) throw unauthorized();
+    if (options.role && (viewer.serviceAccount || viewer.role !== options.role)) throw forbidden();
+    return handler(req, { ...ctx, viewer });
+  });
+}
+
+export function projectRoute<P extends Params & { id: string }>(
+  handler: Handler<P, { viewer: Viewer; userId: string }>,
+) {
+  return authedRoute<P>(async (req, ctx) => {
+    const { id } = await ctx.params;
+    return handler(req, { ...ctx, userId: await actingUserId(ctx.viewer, id) });
   });
 }
 

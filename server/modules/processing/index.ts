@@ -43,7 +43,7 @@ export async function queueAssetProcessing(
     kind: AssetKind;
   },
   types = processingJobTypes(asset.kind),
-  { full = false }: { full?: boolean } = {},
+  { full = false, billable = true }: { full?: boolean; billable?: boolean } = {},
 ) {
   if (types.length === 0) return [];
 
@@ -77,6 +77,7 @@ export async function queueAssetProcessing(
         userId: asset.ownerId,
         type,
         full: full && type === "PROXY",
+        billable,
       })),
       select: { id: true, assetId: true, type: true },
     });
@@ -124,7 +125,12 @@ export async function assetsProcessing(assets: Pick<Asset, "id" | "kind">[]) {
   );
 }
 
-export async function reprocessProjectAsset(userId: string, projectId: string, assetId: string) {
+export async function reprocessProjectAsset(
+  userId: string,
+  projectId: string,
+  assetId: string,
+  { billable = true }: { billable?: boolean } = {},
+) {
   const project = await requireOwnedProject(userId, projectId);
   const asset = await prisma.asset.findFirst({
     where: { id: assetId, projectId: project.id, deletedAt: null, status: "READY" },
@@ -132,7 +138,7 @@ export async function reprocessProjectAsset(userId: string, projectId: string, a
   if (!asset) throw notFound("Asset");
 
   const missing = processingJobTypes(asset.kind).filter((type) => needsProcessing(asset, type));
-  await queueAssetProcessing(asset, missing);
+  await queueAssetProcessing(asset, missing, { billable });
   const processing = (await assetsProcessing([asset])).get(asset.id)!;
   return { id: asset.id, processing };
 }
@@ -142,6 +148,7 @@ export async function requestProjectAssetProxies(
   projectId: string,
   assetId: string,
   input: unknown,
+  { billable = true }: { billable?: boolean } = {},
 ) {
   const request = proxyRequestSchema.parse(input);
   const project = await requireOwnedProject(userId, projectId);
@@ -157,7 +164,7 @@ export async function requestProjectAssetProxies(
   }
 
   if (request.mode === "range") {
-    const queued = await queueProxyRange(asset, request);
+    const queued = await queueProxyRange(asset, request, { billable });
     const processing = (await assetsProcessing([asset])).get(asset.id)!;
     const proxyRange = queued
       ? { id: queued.id, startMs: queued.startMs, endMs: queued.endMs, status: queued.status }
@@ -165,7 +172,7 @@ export async function requestProjectAssetProxies(
     return { asset: { id: asset.id, processing }, proxyRange };
   }
 
-  if (!hasProxies(asset)) await queueAssetProcessing(asset, ["PROXY"], { full: true });
+  if (!hasProxies(asset)) await queueAssetProcessing(asset, ["PROXY"], { full: true, billable });
   const processing = (await assetsProcessing([asset])).get(asset.id)!;
   return { asset: { id: asset.id, processing } };
 }

@@ -392,4 +392,47 @@ describe("processing usage", () => {
 
     expect((await holdsOf(thumb.id))[0].userId).toBe(user.id);
   });
+
+  it("neither holds nor charges a job the service account asked for, even past the limit", async () => {
+    const { user, asset } = await createAsset();
+    const weekAnchorAt = new Date(Date.now() - 60_000);
+    const subscription = await prisma.subscription.create({
+      data: {
+        userId: user.id,
+        stripeSubscriptionId: `sub_${user.id}`,
+        planId: "PLUS",
+        interval: "MONTH",
+        status: "ACTIVE",
+        currentPeriodStart: weekAnchorAt,
+        currentPeriodEnd: new Date(weekAnchorAt.getTime() + 30 * 86_400_000),
+        weekAnchorAt,
+      },
+    });
+    billing.enabled = true;
+    const period = await currentUsagePeriod({
+      userId: user.id,
+      userCreatedAt: user.createdAt,
+      subscription,
+    });
+    await prisma.usagePeriod.update({
+      where: { id: period!.id },
+      data: { usedMicroUsd: BigInt(weeklyBudgetMicroUsd(PLANS.PLUS)) },
+    });
+    const proxy = await prisma.processingJob.update({
+      where: { id: (await createJob(asset, "PROXY")).id },
+      data: { billable: false },
+    });
+
+    const claimed = await claimProcessingJobs({ jobIds: [proxy.id] });
+    await completeProcessingJob(proxy.id, {
+      status: "deferred",
+      reason: "LONG_FILE",
+      media: { durationMs: 60_000 },
+    });
+
+    expect(claimed.jobs.map((job) => job.id)).toEqual([proxy.id]);
+    expect(await holdsOf(proxy.id)).toEqual([]);
+    expect(await entryOf(proxy.id)).toBeNull();
+    expect((await jobOf(proxy.id)).status).toBe("DEFERRED");
+  });
 });

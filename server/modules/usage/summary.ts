@@ -175,3 +175,16 @@ export function toEditorUsageDTO(summary: UsageSummary) {
     resetsAt: summary.week?.endsAt.toISOString() ?? null,
   };
 }
+
+export function serviceAccountUsageDTO(): ReturnType<typeof toEditorUsageDTO> {
+  return {
+    billingEnabled: env.BILLING_ENABLED,
+    status: "ACTIVE",
+    usedShare: 0,
+    heldShare: 0,
+    canUseAi: true,
+    canProcess: true,
+    canCreate: true,
+    resetsAt: null,
+  };
+}

@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { authedRoute } from "@/server/http/route";
+import { projectRoute } from "@/server/http/route";
 import { presignProjectData } from "@/server/modules/projects/data";
 
 type Params = { id: string };
 
-export const POST = authedRoute<Params>(async (req, { params, session }) => {
+export const POST = projectRoute<Params>(async (req, { params, userId }) => {
   const { id } = await params;
-  const upload = await presignProjectData(session.user.id, id, await req.json().catch(() => ({})));
+  const upload = await presignProjectData(userId, id, await req.json().catch(() => ({})));
   return NextResponse.json(upload);
 });

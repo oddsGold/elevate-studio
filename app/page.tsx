@@ -4,18 +4,64 @@ import { notFound } from "next/navigation";
 import { ApiError } from "@/server/http/errors";
 import { signAssetLink } from "@/server/modules/assets";
 import { listFolders, requireOwnedFolder } from "@/server/modules/folders";
-import { countProjects, listProjects } from "@/server/modules/projects";
+import {
+  ALL_PROJECTS_LIMIT,
+  countProjects,
+  listAllProjects,
+  listProjects,
+} from "@/server/modules/projects";
 import { getSession } from "@/server/session";
+import type { Viewer } from "@/server/viewer";
 import { AppShell, SiteHeader } from "@/shared/components/shared";
 import { ProjectsBrowser } from "@/shared/components/shared/projects/projects-browser";
 import { PromptBox } from "@/shared/components/shared/projects/prompt-box";
+import type { ProjectSummary } from "@/shared/components/shared/projects/types";
 import { parseProjectsView, PROJECTS_VIEW_COOKIE } from "@/shared/components/shared/projects/view";
+
+type ListedProject = Awaited<ReturnType<typeof listProjects>>[number] & { ownerEmail?: string };
+
+async function summarize(project: ListedProject): Promise<ProjectSummary> {
+  return {
+    id: project.id,
+    name: project.name,
+    updatedAt: project.updatedAt.toISOString(),
+    sizeBytes: Number(project.sizeBytes),
+    durationMs: project.durationMs,
+    clipCount: project.clipCount,
+    coverUrl: project.coverKey ? await signAssetLink(project.coverKey) : null,
+    ownerEmail: project.ownerEmail,
+  };
+}
+
+async function ServiceAccountHome({ viewer, query }: { viewer: Viewer; query: string }) {
+  const [projects, cookieStore] = await Promise.all([listAllProjects(query), cookies()]);
+  const summaries = await Promise.all(projects.map(summarize));
+
+  return (
+    <AppShell userName={viewer.name} projectCount={0} folders={[]} serviceAccount>
+      <main className="flex flex-col gap-6 px-8 py-6">
+        <ProjectsBrowser
+          projects={summaries}
+          folder={null}
+          folders={[]}
+          initialView={parseProjectsView(cookieStore.get(PROJECTS_VIEW_COOKIE)?.value)}
+          serviceAccount={{ query, truncated: projects.length === ALL_PROJECTS_LIMIT }}
+        />
+      </main>
+    </AppShell>
+  );
+}
 
 export default async function HomePage({ searchParams }: PageProps<"/">) {
   const session = await getSession();
 
+  if (session?.serviceAccount) {
+    const { q } = await searchParams;
+    return <ServiceAccountHome viewer={session} query={typeof q === "string" ? q.trim() : ""} />;
+  }
+
   if (session) {
-    const userId = session.user.id;
+    const userId = session.userId;
     const { rename, folder: folderParam } = await searchParams;
     const folderId = typeof folderParam === "string" ? folderParam : undefined;
     const folder = folderId
@@ -31,21 +77,11 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
       cookies(),
     ]);
 
-    const summaries = await Promise.all(
-      projects.map(async (project) => ({
-        id: project.id,
-        name: project.name,
-        updatedAt: project.updatedAt.toISOString(),
-        sizeBytes: Number(project.sizeBytes),
-        durationMs: project.durationMs,
-        clipCount: project.clipCount,
-        coverUrl: project.coverKey ? await signAssetLink(project.coverKey) : null,
-      })),
-    );
+    const summaries = await Promise.all(projects.map(summarize));
 
     return (
       <AppShell
-        userName={session.user.name || session.user.email}
+        userName={session.name || session.email}
         projectCount={projectCount}
         folders={folders}
       >

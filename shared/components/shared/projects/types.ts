@@ -6,4 +6,5 @@ export type ProjectSummary = {
   durationMs: number | null;
   clipCount: number | null;
   coverUrl: string | null;
+  ownerEmail?: string;
 };

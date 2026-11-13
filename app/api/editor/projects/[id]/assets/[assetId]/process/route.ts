@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
-import { authedRoute } from "@/server/http/route";
+import { projectRoute } from "@/server/http/route";
 import { reprocessProjectAsset } from "@/server/modules/processing";
 
 type Params = { id: string; assetId: string };
 
-export const POST = authedRoute<Params>(async (_req, { params, session }) => {
+export const POST = projectRoute<Params>(async (_req, { params, userId, viewer }) => {
   const { id, assetId } = await params;
-  return NextResponse.json({ asset: await reprocessProjectAsset(session.user.id, id, assetId) });
+  const asset = await reprocessProjectAsset(userId, id, assetId, {
+    billable: !viewer.serviceAccount,
+  });
+  return NextResponse.json({ asset });
 });
