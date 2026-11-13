@@ -7,7 +7,7 @@ Design docs: [`docs/architecture.md`](docs/architecture.md), [`docs/database.md`
 
 ## Getting started
 
-Requirements: Node 22+, pnpm 10, Docker.
+Requirements: Node 24, pnpm 10, Docker.
 
 ```bash
 pnpm install              # also generates the Prisma client
