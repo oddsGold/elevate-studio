@@ -1,20 +1,26 @@
 import "server-only";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
-import { auth } from "@/server/auth";
+import { viewerFrom } from "@/server/viewer";
 
 export async function getSession() {
-  return auth.api.getSession({ headers: await headers() });
+  return viewerFrom(await headers());
 }
 
 export async function requireSession() {
-  const session = await getSession();
-  if (!session) redirect("/login");
-  return session;
+  const viewer = await getSession();
+  if (!viewer) redirect("/login");
+  return viewer;
+}
+
+export async function requireUser() {
+  const viewer = await requireSession();
+  if (viewer.serviceAccount) redirect("/");
+  return viewer;
 }
 
 export async function requireAdmin() {
-  const session = await requireSession();
-  if (session.user.role !== "ADMIN") notFound();
-  return session;
+  const viewer = await requireUser();
+  if (viewer.role !== "ADMIN") notFound();
+  return viewer;
 }

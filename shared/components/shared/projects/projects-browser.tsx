@@ -29,6 +29,7 @@ type Props = {
   folders: FolderItem[];
   renameId?: string;
   initialView: ProjectsView;
+  serviceAccount?: { query: string; truncated: boolean };
 };
 
 function applyChange(projects: ProjectSummary[], change: Change) {
@@ -50,10 +51,17 @@ function deleteWording(projects: ProjectSummary[]) {
   };
 }
 
-export function ProjectsBrowser({ projects, folder, folders, renameId, initialView }: Props) {
+export function ProjectsBrowser({
+  projects,
+  folder,
+  folders,
+  renameId,
+  initialView,
+  serviceAccount,
+}: Props) {
   const router = useRouter();
   const [view, setView] = useState(initialView);
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useState(serviceAccount?.query ?? "");
   const [renaming, setRenaming] = useState<string | null>(renameId ?? null);
   const [deleting, setDeleting] = useState<ProjectSummary[] | null>(null);
   const [selecting, setSelecting] = useState(false);
@@ -67,9 +75,22 @@ export function ProjectsBrowser({ projects, folder, folders, renameId, initialVi
     if (renameId) router.replace(home, { scroll: false });
   }, [renameId, home, router]);
 
+  const searched = serviceAccount?.query;
+  useEffect(() => {
+    if (searched === undefined) return;
+    const text = filter.trim();
+    if (text === searched) return;
+    const timer = setTimeout(() => {
+      router.replace(text ? `/?q=${encodeURIComponent(text)}` : "/", { scroll: false });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searched, filter, router]);
+
   const query = filter.trim().toLowerCase();
   const shown = query
-    ? visibleProjects.filter((p) => p.name.toLowerCase().includes(query))
+    ? visibleProjects.filter(
+        (p) => p.name.toLowerCase().includes(query) || p.ownerEmail?.toLowerCase().includes(query),
+      )
     : visibleProjects;
 
   function stopSelecting() {
@@ -144,6 +165,11 @@ export function ProjectsBrowser({ projects, folder, folders, renameId, initialVi
     return <span className="truncate">{project.name}</span>;
   }
 
+  function owner(project: ProjectSummary) {
+    if (!project.ownerEmail) return null;
+    return <span className="text-subtle truncate">{project.ownerEmail}</span>;
+  }
+
   function menu(project: ProjectSummary) {
     return (
       <ItemMenu
@@ -204,23 +230,27 @@ export function ProjectsBrowser({ projects, folder, folders, renameId, initialVi
   return (
     <section className="flex flex-col gap-4">
       <div className="flex h-8 items-center gap-2">
-        <h1 className="text-ui-xl font-strong truncate">{folder?.name ?? "Recent"}</h1>
+        <h1 className="text-ui-xl font-strong truncate">
+          {folder?.name ?? (serviceAccount ? "All projects" : "Recent")}
+        </h1>
         <span className="flex-1" />
-        <button
-          type="button"
-          aria-pressed={selecting}
-          onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
-          className={cn(
-            "border-border-strong hover:bg-raised-hover rounded-ui flex h-6 items-center border px-2 whitespace-nowrap",
-            selecting ? "bg-raised text-foreground" : "text-muted",
-          )}
-        >
-          {selecting ? "Done" : "Select"}
-        </button>
+        {!serviceAccount && (
+          <button
+            type="button"
+            aria-pressed={selecting}
+            onClick={() => (selecting ? stopSelecting() : setSelecting(true))}
+            className={cn(
+              "border-border-strong hover:bg-raised-hover rounded-ui flex h-6 items-center border px-2 whitespace-nowrap",
+              selecting ? "bg-raised text-foreground" : "text-muted",
+            )}
+          >
+            {selecting ? "Done" : "Select"}
+          </button>
+        )}
         <input
           type="search"
-          aria-label="Filter projects"
-          placeholder="Filter"
+          aria-label={serviceAccount ? "Search projects" : "Filter projects"}
+          placeholder={serviceAccount ? "Search name or owner email" : "Filter"}
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
           className="bg-raised placeholder:text-subtle hover:border-border-strong focus:border-brand rounded-ui h-6 w-40 border border-transparent px-2 outline-none"
@@ -259,6 +289,12 @@ export function ProjectsBrowser({ projects, folder, folders, renameId, initialVi
         </p>
       )}
 
+      {serviceAccount?.truncated && (
+        <p className="text-subtle">
+          Showing the {projects.length} most recently changed projects. Search to find others.
+        </p>
+      )}
+
       {shown.length === 0 && <p className="text-subtle py-10 text-center">{emptyText}</p>}
 
       {shown.length > 0 && view === "grid" && (
@@ -284,6 +320,7 @@ export function ProjectsBrowser({ projects, folder, folders, renameId, initialVi
                 <div className="flex items-start gap-2">
                   <div className="flex min-w-0 flex-1 flex-col">
                     {nameCell(project)}
+                    {owner(project)}
                     {date(project)}
                   </div>
                   {menu(project)}
@@ -330,7 +367,10 @@ export function ProjectsBrowser({ projects, folder, folders, renameId, initialVi
                   {cover(project, "48px")}
                   {checkbox(selected, "top-[7px] left-[18px]")}
                 </div>
-                <div className="flex min-w-0">{nameCell(project)}</div>
+                <div className="flex min-w-0 flex-col">
+                  {nameCell(project)}
+                  {owner(project)}
+                </div>
                 <span className="text-muted">{formatDuration(project.durationMs)}</span>
                 <span className="text-muted">{project.clipCount ?? "—"}</span>
                 <span className="text-muted">{formatBytes(project.sizeBytes)}</span>

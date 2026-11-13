@@ -70,9 +70,15 @@ export function AuthForm({
 
   async function signIn(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (captchaPending()) return;
     setNotice(null);
     setPending(true);
-    const { error } = await authClient.signIn.email({ email: email.trim(), password });
+    const { error } = await authClient.signIn.email({
+      email: email.trim(),
+      password,
+      fetchOptions: captchaHeaders(captchaToken),
+    });
+    captcha.current?.reset();
     if (error) return fail(error);
     if (isEditorUrl(callbackUrl)) window.location.replace(callbackUrl);
     else router.replace(callbackUrl);

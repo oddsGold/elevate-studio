@@ -389,6 +389,7 @@ model ProcessingJob {
   status       ProcessingJobStatus @default(QUEUED)
   attempts     Int                 @default(0)
   full         Boolean             @default(false)
+  billable     Boolean             @default(true)
   proxyRangeId String?             @unique
   proxyRange   AssetProxyRange?    @relation(fields: [proxyRangeId], references: [id], onDelete: Cascade)
   error        String?

@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "@/server/db";
+import type { Prisma } from "@/server/generated/prisma/client";
 import { notFound } from "@/server/http/errors";
 import { assertCanCreate, getAccess } from "@/server/modules/access";
 import { requireOwnedFolder } from "@/server/modules/folders";
@@ -11,22 +12,50 @@ import {
   type ProjectMetadata,
 } from "@/shared/schemas/project";
 
+const firstPoster = {
+  where: { kind: "VIDEO", status: "READY", deletedAt: null, posterKey: { not: null } },
+  orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  take: 1,
+  select: { posterKey: true },
+} satisfies Prisma.Project$assetsArgs;
+
+function withCover<T extends { thumbKey: string | null; assets: { posterKey: string | null }[] }>({
+  assets,
+  ...project
+}: T) {
+  return { ...project, coverKey: project.thumbKey ?? assets[0]?.posterKey ?? null };
+}
+
 export async function listProjects(userId: string, folderId?: string) {
   const projects = await prisma.project.findMany({
     where: { ownerId: userId, deletedAt: null, ...(folderId && { folderId }) },
     orderBy: { updatedAt: "desc" },
-    include: {
-      assets: {
-        where: { kind: "VIDEO", status: "READY", deletedAt: null, posterKey: { not: null } },
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        take: 1,
-        select: { posterKey: true },
-      },
-    },
+    include: { assets: firstPoster },
   });
-  return projects.map(({ assets, ...project }) => ({
-    ...project,
-    coverKey: project.thumbKey ?? assets[0]?.posterKey ?? null,
+  return projects.map(withCover);
+}
+
+export const ALL_PROJECTS_LIMIT = 200;
+
+export async function listAllProjects(query = "") {
+  const text = query.trim();
+  const projects = await prisma.project.findMany({
+    where: {
+      deletedAt: null,
+      ...(text && {
+        OR: [
+          { name: { contains: text, mode: "insensitive" } },
+          { owner: { email: { contains: text, mode: "insensitive" } } },
+        ],
+      }),
+    },
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    take: ALL_PROJECTS_LIMIT,
+    include: { assets: firstPoster, owner: { select: { email: true } } },
+  });
+  return projects.map(({ owner, ...project }) => ({
+    ...withCover(project),
+    ownerEmail: owner.email,
   }));
 }
 

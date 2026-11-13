@@ -14,7 +14,7 @@ const LINKS = [
   { href: "/settings", label: "Settings" },
 ];
 
-export function UserMenu({ name }: { name: string }) {
+export function UserMenu({ name, links = true }: { name: string; links?: boolean }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -51,14 +51,18 @@ export function UserMenu({ name }: { name: string }) {
       </button>
       {open && (
         <MenuPanel className="bottom-9 left-2">
-          {LINKS.map((link) => (
-            <MenuItem key={link.href} onSelect={() => go(link.href)}>
-              {link.label}
-            </MenuItem>
-          ))}
-          <div className="mt-2">
-            <MenuSeparator />
-          </div>
+          {links && (
+            <>
+              {LINKS.map((link) => (
+                <MenuItem key={link.href} onSelect={() => go(link.href)}>
+                  {link.label}
+                </MenuItem>
+              ))}
+              <div className="mt-2">
+                <MenuSeparator />
+              </div>
+            </>
+          )}
           <MenuItem onSelect={signOut}>Sign out</MenuItem>
         </MenuPanel>
       )}

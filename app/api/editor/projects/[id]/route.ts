@@ -1,14 +1,16 @@
 import { NextResponse } from "next/server";
-import { authedRoute } from "@/server/http/route";
-import { openProject, updateProjectMetadata } from "@/server/modules/projects";
+import { projectRoute } from "@/server/http/route";
+import { openProject, requireOwnedProject, updateProjectMetadata } from "@/server/modules/projects";
 import { projectDataUrl } from "@/server/modules/projects/data";
 import { toEditorProjectDTO } from "@/server/modules/projects/editor-dto";
 
 type Params = { id: string };
 
-export const GET = authedRoute<Params>(async (_req, { params, session }) => {
+export const GET = projectRoute<Params>(async (_req, { params, userId, viewer }) => {
   const { id } = await params;
-  const project = await openProject(session.user.id, id);
+  const project = viewer.serviceAccount
+    ? await requireOwnedProject(userId, id)
+    : await openProject(userId, id);
   return NextResponse.json({
     project: toEditorProjectDTO(project),
     projectDataUrl: await projectDataUrl(project),
@@ -16,12 +18,8 @@ export const GET = authedRoute<Params>(async (_req, { params, session }) => {
   });
 });
 
-export const PATCH = authedRoute<Params>(async (req, { params, session }) => {
+export const PATCH = projectRoute<Params>(async (req, { params, userId }) => {
   const { id } = await params;
-  const project = await updateProjectMetadata(
-    session.user.id,
-    id,
-    await req.json().catch(() => ({})),
-  );
+  const project = await updateProjectMetadata(userId, id, await req.json().catch(() => ({})));
   return NextResponse.json({ project: toEditorProjectDTO(project) });
 });

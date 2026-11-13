@@ -5,6 +5,13 @@ import { nextCookies } from "better-auth/next-js";
 import { captcha, magicLink } from "better-auth/plugins";
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
+import {
+  checkServiceAccountPassword,
+  isServiceAccountEmail,
+  SERVICE_ACCOUNT_COOKIE,
+  serviceAccountCookieOptions,
+  serviceAccountToken,
+} from "@/server/service-account";
 const HOUR = 60 * 60;
 const DAY = 24 * HOUR;
 
@@ -28,7 +35,12 @@ const turnstile = env.TURNSTILE_SECRET_KEY
   ? captcha({
       provider: "cloudflare-turnstile",
       secretKey: env.TURNSTILE_SECRET_KEY,
-      endpoints: ["/sign-up/email", "/sign-in/magic-link", "/request-password-reset"],
+      endpoints: [
+        "/sign-up/email",
+        "/sign-in/email",
+        "/sign-in/magic-link",
+        "/request-password-reset",
+      ],
     })
   : undefined;
 
@@ -65,9 +77,22 @@ export const auth = betterAuth({
   },
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path === "/sign-in/email") {
+        if (!isServiceAccountEmail(String(ctx.body?.email ?? ""))) return;
+        if (!(await checkServiceAccountPassword(String(ctx.body?.password ?? "")))) {
+          throw new APIError("UNAUTHORIZED", {
+            code: "INVALID_EMAIL_OR_PASSWORD",
+            message: "Invalid email or password",
+          });
+        }
+        ctx.setCookie(SERVICE_ACCOUNT_COOKIE, serviceAccountToken(), serviceAccountCookieOptions());
+        return ctx.json({ redirect: false, token: null });
+      }
       if (ctx.path !== "/sign-up/email") return;
       const email = String(ctx.body?.email ?? "").toLowerCase();
-      const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+      const existing =
+        isServiceAccountEmail(email) ||
+        (await prisma.user.findUnique({ where: { email }, select: { id: true } }));
       if (existing) {
         throw new APIError("UNPROCESSABLE_ENTITY", {
           code: "USER_ALREADY_EXISTS",
@@ -75,6 +100,18 @@ export const auth = betterAuth({
         });
       }
     }),
+    after: createAuthMiddleware(async (ctx) => {
+      if (ctx.path === "/sign-out") {
+        ctx.setCookie(SERVICE_ACCOUNT_COOKIE, "", serviceAccountCookieOptions(0));
+      }
+    }),
+  },
+  databaseHooks: {
+    user: {
+      create: {
+        before: async (user) => (isServiceAccountEmail(user.email) ? false : undefined),
+      },
+    },
   },
   emailVerification: {
     sendOnSignUp: true,
@@ -88,6 +125,7 @@ export const auth = betterAuth({
     storage: "database",
     customRules: {
       "/sign-up/email": { window: 10 * 60, max: 5 },
+      "/sign-in/email": { window: 10 * 60, max: 5 },
     },
   },
   session: {
