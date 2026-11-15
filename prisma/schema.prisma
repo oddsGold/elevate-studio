@@ -31,6 +31,8 @@ model User {
   uploadedAssets   Asset[]         @relation("AssetUploader")
   uploads          Upload[]
   processingJobs   ProcessingJob[]
+  grantsCreated    AccessGrant[]   @relation("AccessGrantCreator")
+  grantsRevoked    AccessGrant[]   @relation("AccessGrantRevoker")
 
   @@unique([email])
   @@map("user")
@@ -129,6 +131,26 @@ model Subscription {
   updatedAt            DateTime           @updatedAt
 
   @@map("subscription")
+}
+
+model AccessGrant {
+  id          String    @id @default(cuid())
+  email       String
+  planId      String
+  unlimited   Boolean   @default(false)
+  note        String?
+  startsAt    DateTime  @default(now())
+  endsAt      DateTime?
+  createdById String?
+  createdBy   User?     @relation("AccessGrantCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  revokedAt   DateTime?
+  revokedById String?
+  revokedBy   User?     @relation("AccessGrantRevoker", fields: [revokedById], references: [id], onDelete: SetNull)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([email, revokedAt])
+  @@map("access_grant")
 }
 
 model UsagePeriod {

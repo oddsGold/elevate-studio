@@ -17,8 +17,10 @@ export default async function UsagePage() {
     <main className="mx-auto flex max-w-3xl flex-col gap-8 px-6 py-16">
       <h1 className="text-3xl font-semibold">Usage</h1>
 
-      {!usage.billingEnabled && (
+      {!usage.billingEnabled ? (
         <p className="text-muted text-sm">Billing is off — limits are not enforced yet.</p>
+      ) : (
+        usage.unlimited && <p className="text-muted text-sm">Your access has no weekly limit.</p>
       )}
 
       {!usage.week ? (

@@ -5,7 +5,7 @@ import type { UsageEntryType, UsagePeriod } from "@/server/generated/prisma/clie
 import { resolveAccess } from "@/server/modules/access/rules";
 import { USAGE_KINDS, type UsageKind } from "@/shared/constants/plans";
 import { usageLimitFor } from "./ledger";
-import { currentUsagePeriod } from "./period";
+import { billingOwnerOf, currentUsagePeriod } from "./period";
 
 export const RECENT_ENTRIES = 20;
 
@@ -22,6 +22,7 @@ export type UsageSummaryEntry = {
 export type UsageSummary = {
   billingEnabled: boolean;
   status: ReturnType<typeof resolveAccess>["status"];
+  unlimited: boolean;
   week: { startsAt: Date; endsAt: Date; planId: string } | null;
   usedShare: number;
   heldShare: number;
@@ -43,40 +44,24 @@ function shareOf(amount: bigint, period: Pick<UsagePeriod, "budgetMicroUsd">) {
   return Number(amount) / Number(period.budgetMicroUsd);
 }
 
-async function ownerOf(userId: string) {
-  const [user, subscription] = await Promise.all([
-    prisma.user.findUniqueOrThrow({
-      where: { id: userId },
-      select: { createdAt: true, storageUsedBytes: true },
-    }),
-    prisma.subscription.findUnique({
-      where: { userId },
-      select: { status: true, planId: true, weekAnchorAt: true },
-    }),
-  ]);
-  return { user, subscription };
-}
-
 export async function getUsageSummary(
   userId: string,
   { recent = false, now = new Date() }: SummaryOptions = {},
 ): Promise<UsageSummary> {
-  const { user, subscription } = await ownerOf(userId);
-  const period = await currentUsagePeriod(
-    { userId, userCreatedAt: user.createdAt, subscription },
-    now,
-  );
+  const owner = await billingOwnerOf(userId, now);
+  const period = await currentUsagePeriod(owner, now);
   const access = resolveAccess({
     billingEnabled: env.BILLING_ENABLED,
-    subscription,
+    subscription: owner.subscription,
     usage: period,
-    storageUsedBytes: user.storageUsedBytes,
+    storageUsedBytes: owner.storageUsedBytes,
   });
 
   if (!period) {
     return {
       billingEnabled: env.BILLING_ENABLED,
       status: access.status,
+      unlimited: access.unlimited,
       week: null,
       usedShare: 0,
       heldShare: 0,
@@ -103,11 +88,13 @@ export async function getUsageSummary(
   }
 
   const spent = period.usedMicroUsd + period.heldMicroUsd;
-  const fits = (kind: UsageKind) => !env.BILLING_ENABLED || spent < usageLimitFor(period, kind);
+  const fits = (kind: UsageKind) =>
+    !env.BILLING_ENABLED || access.unlimited || spent < usageLimitFor(period, kind);
 
   return {
     billingEnabled: env.BILLING_ENABLED,
     status: access.status,
+    unlimited: access.unlimited,
     week: { startsAt: period.startsAt, endsAt: period.endsAt, planId: period.planId },
     usedShare: shareOf(period.usedMicroUsd, period),
     heldShare: shareOf(period.heldMicroUsd, period),
