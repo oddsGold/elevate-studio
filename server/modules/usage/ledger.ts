@@ -4,7 +4,7 @@ import { env } from "@/server/env";
 import type { Prisma, UsagePeriod } from "@/server/generated/prisma/client";
 import { conflict, notFound, paymentRequired } from "@/server/http/errors";
 import { BILLING, usageChargeMicroUsd, type UsageKind } from "@/shared/constants/plans";
-import { currentUsagePeriod } from "./period";
+import { billingOwnerOf, currentUsagePeriod } from "./period";
 
 type Tx = Prisma.TransactionClient;
 
@@ -48,18 +48,10 @@ export function usageLimitFor(
 }
 
 async function usagePeriodOf(userId: string, now: Date) {
-  const [user, subscription] = await Promise.all([
-    prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { createdAt: true } }),
-    prisma.subscription.findUnique({
-      where: { userId },
-      select: { status: true, planId: true, weekAnchorAt: true },
-    }),
-  ]);
-  const period = await currentUsagePeriod(
-    { userId, userCreatedAt: user.createdAt, subscription },
-    now,
-  );
-  if (period) return period;
+  const owner = await billingOwnerOf(userId, now);
+  const { subscription } = owner;
+  const period = await currentUsagePeriod(owner, now);
+  if (period) return { period, unlimited: Boolean(subscription?.unlimited) };
   if (subscription?.status === "PAST_DUE") {
     throw paymentRequired("Payment is overdue", { code: "PAYMENT_OVERDUE" });
   }
@@ -114,7 +106,10 @@ async function holdPeriodId(holdId: string) {
 export async function reserveUsage(reservation: UsageReservation, now = new Date()) {
   const { userId, kind, costMicroUsd, ttlMs, projectId, jobId } = reservation;
   assertCost(costMicroUsd);
-  const { id: periodId } = await usagePeriodOf(userId, now);
+  const {
+    period: { id: periodId },
+    unlimited,
+  } = await usagePeriodOf(userId, now);
   const amountMicroUsd = BigInt(usageChargeMicroUsd(kind, costMicroUsd));
 
   return prisma.$transaction(async (tx) => {
@@ -123,6 +118,7 @@ export async function reserveUsage(reservation: UsageReservation, now = new Date
     const period = await tx.usagePeriod.findUniqueOrThrow({ where: { id: periodId } });
     if (
       env.BILLING_ENABLED &&
+      !unlimited &&
       period.usedMicroUsd + period.heldMicroUsd >= usageLimitFor(period, kind)
     ) {
       throw paymentRequired("Weekly usage limit reached", { code: "USAGE_LIMIT_REACHED" });
@@ -227,7 +223,9 @@ export async function adjustUsage(adjustment: UsageAdjustment, now = new Date())
     throw new RangeError(`Invalid usage adjustment: ${amountMicroUsd}`);
   }
   if (!reason || !adminId) throw new RangeError("A usage adjustment needs a reason and an admin");
-  const { id: periodId } = await usagePeriodOf(userId, now);
+  const {
+    period: { id: periodId },
+  } = await usagePeriodOf(userId, now);
 
   return prisma.$transaction(async (tx) => {
     await lockPeriod(tx, periodId);

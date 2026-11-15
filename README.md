@@ -50,17 +50,18 @@ Deployments build the editor from the Metal commit pinned in [`editor.json`](edi
 
 ## Scripts
 
-| Script                             | What it does                                                                       |
-| ---------------------------------- | ---------------------------------------------------------------------------------- |
-| `pnpm dev` / `build` / `start`     | Next.js dev server / production build / production server                          |
-| `pnpm lint` · `typecheck` · `test` | ESLint · TypeScript · Vitest                                                       |
-| `pnpm format` · `format:check`     | Prettier                                                                           |
-| `pnpm db:up` · `db:down`           | start / stop local PostgreSQL and file storage (Docker)                            |
-| `pnpm db:migrate`                  | create and apply a migration after editing `prisma/schema.prisma`                  |
-| `pnpm db:deploy`                   | apply existing migrations (CI, production)                                         |
-| `pnpm db:studio`                   | browse the database                                                                |
-| `pnpm vendor:editor`               | build the editor from Metal into `public/editor/`                                  |
-| `pnpm auth:generate`               | regenerate Better Auth models in the Prisma schema after changing `server/auth.ts` |
+| Script                                                | What it does                                                                       |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `pnpm dev` / `build` / `start`                        | Next.js dev server / production build / production server                          |
+| `pnpm lint` · `typecheck` · `test`                    | ESLint · TypeScript · Vitest                                                       |
+| `pnpm format` · `format:check`                        | Prettier                                                                           |
+| `pnpm db:up` · `db:down`                              | start / stop local PostgreSQL and file storage (Docker)                            |
+| `pnpm db:migrate`                                     | create and apply a migration after editing `prisma/schema.prisma`                  |
+| `pnpm db:deploy`                                      | apply existing migrations (CI, production)                                         |
+| `pnpm db:studio`                                      | browse the database                                                                |
+| `pnpm vendor:editor`                                  | build the editor from Metal into `public/editor/`                                  |
+| `pnpm auth:generate`                                  | regenerate Better Auth models in the Prisma schema after changing `server/auth.ts` |
+| `pnpm access:grant` · `access:revoke` · `access:list` | give, take back or list free access without a subscription (`database.md` §8.6)    |
 
 Tests need `pnpm db:up`. They run against a separate `<database>_test` database (created and migrated automatically from `DATABASE_URL`) and wipe it between tests, and against a separate `<bucket>-test` bucket, so your development data is never touched.
 

@@ -1,7 +1,8 @@
 import "server-only";
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
-import type { SubscriptionStatus } from "@/server/generated/prisma/client";
+import type { AccessGrant, SubscriptionStatus } from "@/server/generated/prisma/client";
+import { activeGrant } from "@/server/modules/grants";
 import {
   containerReserveMicroUsd,
   PLAN_IDS,
@@ -18,7 +19,17 @@ const OPEN_STATUSES: SubscriptionStatus[] = ["TRIALING", "ACTIVE"];
 export type UsageOwner = {
   userId: string;
   userCreatedAt: Date;
-  subscription: { status: SubscriptionStatus; planId: string; weekAnchorAt: Date } | null;
+  subscription: {
+    status: SubscriptionStatus;
+    planId: string;
+    weekAnchorAt: Date;
+    unlimited?: boolean;
+  } | null;
+};
+
+export type BillingOwner = UsageOwner & {
+  storageUsedBytes: bigint;
+  grant: AccessGrant | null;
 };
 
 function isPlanId(value: string): value is PlanId {
@@ -61,6 +72,35 @@ async function openWeek(userId: string, anchor: Date, planId: PlanId, now: Date)
     data: { planId, budgetMicroUsd, containerReserveMicroUsd: reserveMicroUsd },
   });
   return prisma.usagePeriod.findUniqueOrThrow({ where: { id: period.id } });
+}
+
+export async function billingOwnerOf(userId: string, now = new Date()): Promise<BillingOwner> {
+  const user = await prisma.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: {
+      email: true,
+      emailVerified: true,
+      createdAt: true,
+      storageUsedBytes: true,
+      subscription: { select: { status: true, planId: true, weekAnchorAt: true } },
+    },
+  });
+  const grant = user.emailVerified ? await activeGrant(user.email, now) : null;
+
+  return {
+    userId,
+    userCreatedAt: user.createdAt,
+    storageUsedBytes: user.storageUsedBytes,
+    grant,
+    subscription: grant
+      ? {
+          status: "ACTIVE",
+          planId: grant.planId,
+          weekAnchorAt: grant.startsAt,
+          unlimited: grant.unlimited,
+        }
+      : user.subscription,
+  };
 }
 
 export async function currentUsagePeriod(owner: UsageOwner, now = new Date()) {

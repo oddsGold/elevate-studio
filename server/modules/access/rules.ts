@@ -6,7 +6,7 @@ export type SubscriptionStatus =
 
 export type AccessInput = {
   billingEnabled: boolean;
-  subscription: { status: SubscriptionStatus; planId: string } | null;
+  subscription: { status: SubscriptionStatus; planId: string; unlimited?: boolean } | null;
   usage: { usedMicroUsd: bigint; budgetMicroUsd: bigint } | null;
   storageUsedBytes: bigint;
 };
@@ -16,6 +16,7 @@ export type Access = {
   status: SubscriptionStatus | "NONE";
   canOpenEditor: boolean;
   canCreate: boolean;
+  unlimited: boolean;
   usageShare: number;
   storage: { usedBytes: bigint; quotaBytes: bigint };
 };
@@ -40,13 +41,15 @@ export function resolveAccess(input: AccessInput): Access {
 
   const plan = subscription && isPlanId(subscription.planId) ? PLANS[subscription.planId] : null;
   const status = plan && subscription ? subscription.status : "NONE";
-  const usageShare = input.billingEnabled ? usageShareOf(input.usage) : 0;
+  const unlimited = status === "ACTIVE" && Boolean(subscription?.unlimited);
+  const usageShare = input.billingEnabled && !unlimited ? usageShareOf(input.usage) : 0;
 
   return {
     plan,
     status,
     canOpenEditor: status !== "NONE" && EDITOR_STATUSES.includes(status),
     canCreate: status !== "NONE" && CREATE_STATUSES.includes(status) && usageShare < 1,
+    unlimited,
     usageShare,
     storage: {
       usedBytes: input.storageUsedBytes,
@@ -68,6 +71,7 @@ export function assertCanCreate(access: Access) {
 
 export function assertStorageAvailable(access: Access, bytes: bigint) {
   assertCanCreate(access);
+  if (access.unlimited) return;
   const free = access.storage.quotaBytes - access.storage.usedBytes;
   if (bytes > free) {
     throw payloadTooLarge("Storage quota exceeded", {
