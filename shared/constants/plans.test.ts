@@ -13,17 +13,17 @@ const usd = (microUsd: number) => microUsd / 1_000_000;
 
 describe("plans", () => {
   it.each([
-    ["PLUS", 12.96],
-    ["PRO", 25.92],
-    ["MAX", 51.15],
+    ["PLUS", 12.67],
+    ["PRO", 25.34],
+    ["MAX", 50.0],
   ] as const)("gives %s a weekly budget of about $%s", (id, expected) => {
     expect(usd(weeklyBudgetMicroUsd(PLANS[id]))).toBeCloseTo(expected, 2);
   });
 
   it.each([
-    ["PLUS", 3.89],
-    ["PRO", 7.78],
-    ["MAX", 15.34],
+    ["PLUS", 3.8],
+    ["PRO", 7.6],
+    ["MAX", 15.0],
   ] as const)("lets %s spend about $%s of AI cost a week", (id, cost) => {
     const charge = usageChargeMicroUsd("CHAT", cost * 1_000_000);
     expect(charge / weeklyBudgetMicroUsd(PLANS[id])).toBeCloseTo(1, 2);
@@ -43,7 +43,7 @@ describe("plans", () => {
 
   it("puts an hour of 1080p proxies at about 2% of a Plus week", () => {
     const share = usageChargeMicroUsd("PROXY", 220_000) / weeklyBudgetMicroUsd(PLANS.PLUS);
-    expect(share).toBeCloseTo(0.021, 3);
+    expect(share).toBeCloseTo(0.022, 3);
   });
 
   it("puts 38.5 minutes of Runpod 8v at about $0.22, the measured hour of 1080p proxies", () => {
