@@ -49,7 +49,7 @@ export const PLANS: Record<PlanId, Plan> = {
 };
 
 export const BILLING = {
-  paymentFeeShare: 0.05,
+  paymentFeeShare: 0.07,
   usageCostShares: {
     CHAT: 0.3,
     PIPELINE: 0.3,
