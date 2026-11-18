@@ -66,8 +66,7 @@ describe("resolveAccess", () => {
     ["ACTIVE", true, true],
     ["PAST_DUE", true, false],
     ["CANCELED", false, false],
-    ["INCOMPLETE", false, false],
-    ["INCOMPLETE_EXPIRED", false, false],
+    ["EXPIRED", false, false],
   ])("%s: editor %s, create %s", (status, canOpenEditor, canCreate) => {
     const access = resolveAccess(input({ subscription: { status, planId: "PRO" } }));
     expect(access.canOpenEditor).toBe(canOpenEditor);

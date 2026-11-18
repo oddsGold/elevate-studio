@@ -39,7 +39,7 @@ function subscribe(userId: string, status: "ACTIVE" | "CANCELED", planId = "PLUS
   return prisma.subscription.create({
     data: {
       userId,
-      stripeSubscriptionId: `sub_${userId}`,
+      providerSubscriptionId: `mem_${userId}`,
       planId,
       interval: "MONTH",
       status,

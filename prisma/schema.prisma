@@ -19,20 +19,25 @@ model User {
   sessions      Session[]
   accounts      Account[]
 
-  storageUsedBytes BigInt          @default(0)
-  subscription     Subscription?
-  usagePeriods     UsagePeriod[]
-  usageHolds       UsageHold[]
-  usageEntries     UsageEntry[]
-  projects         Project[]
-  folders          Folder[]
-  editSessions     EditSession[]
-  assets           Asset[]         @relation("AssetOwner")
-  uploadedAssets   Asset[]         @relation("AssetUploader")
-  uploads          Upload[]
-  processingJobs   ProcessingJob[]
-  grantsCreated    AccessGrant[]   @relation("AccessGrantCreator")
-  grantsRevoked    AccessGrant[]   @relation("AccessGrantRevoker")
+  storageUsedBytes    BigInt          @default(0)
+  whopUserId          String?         @unique
+  whopMemberId        String?         @unique
+  whopPaymentMethodId String?
+  subscription        Subscription?
+  trialClaim          TrialClaim?
+  usageResets         UsageReset[]
+  usagePeriods        UsagePeriod[]
+  usageHolds          UsageHold[]
+  usageEntries        UsageEntry[]
+  projects            Project[]
+  folders             Folder[]
+  editSessions        EditSession[]
+  assets              Asset[]         @relation("AssetOwner")
+  uploadedAssets      Asset[]         @relation("AssetUploader")
+  uploads             Upload[]
+  processingJobs      ProcessingJob[]
+  grantsCreated       AccessGrant[]   @relation("AccessGrantCreator")
+  grantsRevoked       AccessGrant[]   @relation("AccessGrantRevoker")
 
   @@unique([email])
   @@map("user")
@@ -101,8 +106,11 @@ enum SubscriptionStatus {
   ACTIVE
   PAST_DUE
   CANCELED
-  INCOMPLETE
-  INCOMPLETE_EXPIRED
+  EXPIRED
+}
+
+enum BillingProvider {
+  WHOP
 }
 
 enum BillingInterval {
@@ -111,26 +119,75 @@ enum BillingInterval {
 }
 
 model Subscription {
-  id                   String             @id @default(cuid())
-  userId               String             @unique
-  user                 User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  stripeSubscriptionId String             @unique
-  planId               String
-  interval             BillingInterval
-  status               SubscriptionStatus
-  currentPeriodStart   DateTime
-  currentPeriodEnd     DateTime
-  cancelAtPeriodEnd    Boolean            @default(false)
-  trialStart           DateTime?
-  trialEnd             DateTime?
-  weekAnchorAt         DateTime
-  pastDueSince         DateTime?
-  endedAt              DateTime?
-  filesDeleteAt        DateTime?
-  createdAt            DateTime           @default(now())
-  updatedAt            DateTime           @updatedAt
+  id                     String             @id @default(cuid())
+  userId                 String             @unique
+  user                   User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider               BillingProvider    @default(WHOP)
+  providerSubscriptionId String             @unique
+  planId                 String
+  interval               BillingInterval
+  status                 SubscriptionStatus
+  currentPeriodStart     DateTime
+  currentPeriodEnd       DateTime
+  cancelAtPeriodEnd      Boolean            @default(false)
+  trialStart             DateTime?
+  trialEnd               DateTime?
+  weekAnchorAt           DateTime
+  pastDueSince           DateTime?
+  endedAt                DateTime?
+  filesDeleteAt          DateTime?
+  pendingPlanId          String?
+  pendingInterval        BillingInterval?
+  pendingFrom            DateTime?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
 
   @@map("subscription")
+}
+
+model TrialClaim {
+  userId                 String          @id
+  user                   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider               BillingProvider
+  providerSubscriptionId String
+  createdAt              DateTime        @default(now())
+
+  @@map("trial_claim")
+}
+
+model WebhookEvent {
+  id          String          @id
+  provider    BillingProvider
+  type        String
+  receivedAt  DateTime        @default(now())
+  processedAt DateTime?
+
+  @@map("webhook_event")
+}
+
+enum UsageResetStatus {
+  PENDING
+  APPLIED
+  FAILED
+}
+
+model UsageReset {
+  id                String           @id @default(cuid())
+  userId            String
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  periodId          String?
+  period            UsagePeriod?     @relation(fields: [periodId], references: [id], onDelete: SetNull)
+  planId            String
+  priceMicroUsd     BigInt
+  provider          BillingProvider
+  providerPaymentId String           @unique
+  status            UsageResetStatus @default(PENDING)
+  appliedAt         DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+
+  @@index([userId, createdAt])
+  @@map("usage_reset")
 }
 
 model AccessGrant {
@@ -169,6 +226,7 @@ model UsagePeriod {
   updatedAt                DateTime     @updatedAt
   holds                    UsageHold[]
   entries                  UsageEntry[]
+  resets                   UsageReset[]
 
   @@unique([userId, startsAt])
   @@index([userId, endsAt])

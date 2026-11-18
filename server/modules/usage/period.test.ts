@@ -34,7 +34,7 @@ async function subscribe(userId: string, status: SubscriptionStatus, planId = "P
     where: { userId },
     create: {
       userId,
-      stripeSubscriptionId: `sub_${userId}`,
+      providerSubscriptionId: `mem_${userId}`,
       planId,
       interval: "MONTH",
       status,
@@ -183,7 +183,7 @@ describe("currentUsagePeriod", () => {
     expect(await countPeriods(user.id)).toBe(0);
   });
 
-  it.each<SubscriptionStatus>(["CANCELED", "INCOMPLETE", "INCOMPLETE_EXPIRED"])(
+  it.each<SubscriptionStatus>(["CANCELED", "EXPIRED"])(
     "has no week for a %s subscription",
     async (status) => {
       const user = await createUser();
