@@ -215,7 +215,7 @@ describe("projects", () => {
       await prisma.subscription.create({
         data: {
           userId: user.id,
-          stripeSubscriptionId: "sub_test",
+          providerSubscriptionId: "mem_test",
           planId: "PLUS",
           interval: "MONTH",
           status: "ACTIVE",

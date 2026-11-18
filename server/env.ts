@@ -5,6 +5,19 @@ const optional = z
   .optional()
   .transform((value) => value || undefined);
 
+const whopPlan = optional.pipe(
+  z.string().startsWith("plan_", "Whop plan ids start with plan_").optional(),
+);
+
+const WHOP_PLAN_KEYS = [
+  "WHOP_PLAN_PLUS_MONTH",
+  "WHOP_PLAN_PLUS_YEAR",
+  "WHOP_PLAN_PRO_MONTH",
+  "WHOP_PLAN_PRO_YEAR",
+  "WHOP_PLAN_MAX_MONTH",
+  "WHOP_PLAN_MAX_YEAR",
+] as const;
+
 const schema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -22,6 +35,18 @@ const schema = z
       .enum(["true", "false"])
       .default("false")
       .transform((value) => value === "true"),
+    WHOP_API_KEY: optional,
+    WHOP_ENVIRONMENT: optional.pipe(z.enum(["sandbox", "production"]).optional()),
+    WHOP_ACCOUNT_ID: optional.pipe(
+      z.string().startsWith("biz_", "WHOP_ACCOUNT_ID must start with biz_").optional(),
+    ),
+    WHOP_WEBHOOK_SECRET: optional,
+    WHOP_PLAN_PLUS_MONTH: whopPlan,
+    WHOP_PLAN_PLUS_YEAR: whopPlan,
+    WHOP_PLAN_PRO_MONTH: whopPlan,
+    WHOP_PLAN_PRO_YEAR: whopPlan,
+    WHOP_PLAN_MAX_MONTH: whopPlan,
+    WHOP_PLAN_MAX_YEAR: whopPlan,
     RESEND_API_KEY: optional,
     EMAIL_FROM: z.string().default("ElevateStudio <no-reply@localhost>"),
     R2_ENDPOINT: optional.pipe(z.url().optional()),
@@ -78,6 +103,26 @@ const schema = z
       path: ["SERVICE_ACCOUNT_ID"],
       message:
         "SERVICE_ACCOUNT_ID, SERVICE_ACCOUNT_EMAIL and SERVICE_ACCOUNT_PASSWORD_HASH must be set together",
+    },
+  )
+  .refine(
+    (value) =>
+      new Set([value.WHOP_API_KEY, value.WHOP_ENVIRONMENT, value.WHOP_ACCOUNT_ID].map(Boolean))
+        .size === 1,
+    {
+      path: ["WHOP_API_KEY"],
+      message: "WHOP_API_KEY, WHOP_ENVIRONMENT and WHOP_ACCOUNT_ID must be set together",
+    },
+  )
+  .refine(
+    (value) =>
+      !value.BILLING_ENABLED ||
+      (Boolean(value.WHOP_API_KEY) &&
+        Boolean(value.WHOP_WEBHOOK_SECRET) &&
+        WHOP_PLAN_KEYS.every((key) => Boolean(value[key]))),
+    {
+      path: ["BILLING_ENABLED"],
+      message: `BILLING_ENABLED needs WHOP_API_KEY, WHOP_WEBHOOK_SECRET and ${WHOP_PLAN_KEYS.join(", ")}`,
     },
   )
   .refine(

@@ -37,7 +37,7 @@ async function subscribe(userId: string, status: SubscriptionStatus = "ACTIVE") 
   await prisma.subscription.create({
     data: {
       userId,
-      stripeSubscriptionId: `sub_${userId}`,
+      providerSubscriptionId: `mem_${userId}`,
       planId: "PLUS",
       interval: "MONTH",
       status,

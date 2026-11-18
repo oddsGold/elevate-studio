@@ -1,8 +1,7 @@
 import { PLAN_IDS, PLANS, type Plan, type PlanId } from "@/shared/constants/plans";
 import { payloadTooLarge, paymentRequired } from "@/server/http/errors";
 
-export type SubscriptionStatus =
-  "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "INCOMPLETE" | "INCOMPLETE_EXPIRED";
+export type SubscriptionStatus = "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "EXPIRED";
 
 export type AccessInput = {
   billingEnabled: boolean;

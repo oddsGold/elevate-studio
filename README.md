@@ -50,18 +50,19 @@ Deployments build the editor from the Metal commit pinned in [`editor.json`](edi
 
 ## Scripts
 
-| Script                                                | What it does                                                                       |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `pnpm dev` / `build` / `start`                        | Next.js dev server / production build / production server                          |
-| `pnpm lint` · `typecheck` · `test`                    | ESLint · TypeScript · Vitest                                                       |
-| `pnpm format` · `format:check`                        | Prettier                                                                           |
-| `pnpm db:up` · `db:down`                              | start / stop local PostgreSQL and file storage (Docker)                            |
-| `pnpm db:migrate`                                     | create and apply a migration after editing `prisma/schema.prisma`                  |
-| `pnpm db:deploy`                                      | apply existing migrations (CI, production)                                         |
-| `pnpm db:studio`                                      | browse the database                                                                |
-| `pnpm vendor:editor`                                  | build the editor from Metal into `public/editor/`                                  |
-| `pnpm auth:generate`                                  | regenerate Better Auth models in the Prisma schema after changing `server/auth.ts` |
-| `pnpm access:grant` · `access:revoke` · `access:list` | give, take back or list free access without a subscription (`database.md` §8.6)    |
+| Script                                                | What it does                                                                                          |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `pnpm dev` / `build` / `start`                        | Next.js dev server / production build / production server                                             |
+| `pnpm lint` · `typecheck` · `test`                    | ESLint · TypeScript · Vitest                                                                          |
+| `pnpm format` · `format:check`                        | Prettier                                                                                              |
+| `pnpm db:up` · `db:down`                              | start / stop local PostgreSQL and file storage (Docker)                                               |
+| `pnpm db:migrate`                                     | create and apply a migration after editing `prisma/schema.prisma`                                     |
+| `pnpm db:deploy`                                      | apply existing migrations (CI, production)                                                            |
+| `pnpm db:studio`                                      | browse the database                                                                                   |
+| `pnpm vendor:editor`                                  | build the editor from Metal into `public/editor/`                                                     |
+| `pnpm auth:generate`                                  | regenerate Better Auth models in the Prisma schema after changing `server/auth.ts`                    |
+| `pnpm access:grant` · `access:revoke` · `access:list` | give, take back or list free access without a subscription (`database.md` §8.6)                       |
+| `pnpm whop:setup`                                     | create the Whop product and the six plans, print their ids for `WHOP_PLAN_*` (`architecture.md` §7.3) |
 
 Tests need `pnpm db:up`. They run against a separate `<database>_test` database (created and migrated automatically from `DATABASE_URL`) and wipe it between tests, and against a separate `<bucket>-test` bucket, so your development data is never touched.
 
@@ -115,3 +116,4 @@ Environment variables on Vercel, besides the ones in `.env.example`:
 | `DATABASE_URL_UNPOOLED` | Neon connection string without pooling, used by migrations            |
 | `METAL_DEPLOY_KEY`      | private key of the Metal deploy key, for building the editor          |
 | `MEDIA_WORKER_URL`      | the media worker of the same environment (`…-staging` for staging)    |
+| `WHOP_*`                | Whop sandbox on staging, the live business on production              |
