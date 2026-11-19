@@ -21,31 +21,36 @@ const INTERVAL_TITLES: Record<BillingInterval, string> = { MONTH: "Monthly", YEA
 const CATALOG_VISIBILITY = "quick_link";
 const USD = 1_000_000;
 
-export type CatalogVariant = {
-  planId: PlanId;
-  interval: BillingInterval;
+export type CatalogOffer = { planId: PlanId; interval: BillingInterval; trial: boolean };
+
+export type CatalogVariant = CatalogOffer & {
   title: string;
   price: number;
   billingPeriodDays: number;
   trialDays: number;
 };
 
-export function catalogVariants(): CatalogVariant[] {
-  return PLAN_IDS.flatMap((planId) =>
-    BILLING_INTERVALS.map((interval) => {
-      const plan = PLANS[planId];
-      const priceMicroUsd =
-        interval === "MONTH" ? plan.monthlyPriceMicroUsd : yearlyPriceMicroUsd(plan);
-      return {
-        planId,
-        interval,
-        title: `${plan.name} · ${INTERVAL_TITLES[interval]}`,
-        price: priceMicroUsd / USD,
-        billingPeriodDays: BILLING_PERIOD_DAYS[interval],
-        trialDays: BILLING.trialDays,
-      };
-    }),
+export function catalogOffers(): CatalogOffer[] {
+  return [true, false].flatMap((trial) =>
+    PLAN_IDS.flatMap((planId) =>
+      BILLING_INTERVALS.map((interval) => ({ planId, interval, trial })),
+    ),
   );
+}
+
+export function catalogVariants(): CatalogVariant[] {
+  return catalogOffers().map((offer) => {
+    const plan = PLANS[offer.planId];
+    const priceMicroUsd =
+      offer.interval === "MONTH" ? plan.monthlyPriceMicroUsd : yearlyPriceMicroUsd(plan);
+    return {
+      ...offer,
+      title: `${plan.name} · ${INTERVAL_TITLES[offer.interval]}${offer.trial ? "" : " · No trial"}`,
+      price: priceMicroUsd / USD,
+      billingPeriodDays: BILLING_PERIOD_DAYS[offer.interval],
+      trialDays: offer.trial ? BILLING.trialDays : 0,
+    };
+  });
 }
 
 type Metadata = Record<string, unknown> | null;
@@ -90,9 +95,7 @@ export type CatalogApi = {
   }): Promise<CatalogRemoteVariant>;
 };
 
-export type CatalogVariantResult = {
-  planId: PlanId;
-  interval: BillingInterval;
+export type CatalogVariantResult = CatalogOffer & {
   variantId: string;
   created: boolean;
   mismatches: string[];
@@ -104,22 +107,30 @@ export type CatalogResult = {
   variants: CatalogVariantResult[];
 };
 
-export function variantEnvKey(planId: PlanId, interval: BillingInterval) {
-  return `WHOP_PLAN_${planId}_${interval}` as const;
+export function variantEnvKey({ planId, interval, trial }: CatalogOffer) {
+  return `WHOP_PLAN_${planId}_${interval}${trial ? "" : "_NO_TRIAL"}` as const;
 }
 
 function sameMetadata(metadata: Metadata, expected: Record<string, string>) {
   return Object.entries(expected).every(([key, value]) => metadata?.[key] === value);
 }
 
-function variantMetadata(variant: CatalogVariant) {
-  return { elevate_plan: variant.planId, elevate_interval: variant.interval };
+function variantMetadata(offer: CatalogOffer): Record<string, string> {
+  const metadata = { elevate_plan: offer.planId, elevate_interval: offer.interval };
+  return offer.trial ? metadata : { ...metadata, elevate_trial: "none" };
+}
+
+function isVariantOf(remote: CatalogRemoteVariant, offer: CatalogOffer) {
+  return (
+    sameMetadata(remote.metadata, variantMetadata(offer)) &&
+    (remote.metadata?.elevate_trial === "none") === !offer.trial
+  );
 }
 
 function mismatchesOf(remote: CatalogRemoteVariant, expected: CatalogVariant) {
   const checks: [string, unknown, unknown][] = [
     ["currency", remote.currency.toLowerCase(), "usd"],
-    ["initial_price", remote.initial_price, expected.price],
+    ["initial_price", remote.initial_price, 0],
     ["renewal_price", remote.renewal_price, expected.price],
     ["billing_period", remote.billing_period, expected.billingPeriodDays],
     ["trial_period_days", remote.trial_period_days ?? 0, expected.trialDays],
@@ -160,12 +171,11 @@ export async function syncCatalog(api: CatalogApi, accountId: string): Promise<C
 
   const variants: CatalogVariantResult[] = [];
   for (const expected of catalogVariants()) {
-    const metadata = variantMetadata(expected);
-    const remote = remoteVariants.find((variant) => sameMetadata(variant.metadata, metadata));
+    const offer = { planId: expected.planId, interval: expected.interval, trial: expected.trial };
+    const remote = remoteVariants.find((variant) => isVariantOf(variant, offer));
     if (remote) {
       variants.push({
-        planId: expected.planId,
-        interval: expected.interval,
+        ...offer,
         variantId: remote.id,
         created: false,
         mismatches: mismatchesOf(remote, expected),
@@ -180,17 +190,16 @@ export async function syncCatalog(api: CatalogApi, accountId: string): Promise<C
       billing_type: "renewal",
       release_method: "buy_now",
       currency: "usd",
-      initial_price: expected.price,
+      initial_price: 0,
       renewal_price: expected.price,
       billing_period: expected.billingPeriodDays,
       trial_period_days: expected.trialDays,
       unlimited_stock: true,
       visibility: CATALOG_VISIBILITY,
-      metadata,
+      metadata: variantMetadata(offer),
     });
     variants.push({
-      planId: expected.planId,
-      interval: expected.interval,
+      ...offer,
       variantId: created.id,
       created: true,
       mismatches: mismatchesOf(created, expected),

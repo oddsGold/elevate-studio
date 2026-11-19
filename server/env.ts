@@ -16,6 +16,12 @@ const WHOP_PLAN_KEYS = [
   "WHOP_PLAN_PRO_YEAR",
   "WHOP_PLAN_MAX_MONTH",
   "WHOP_PLAN_MAX_YEAR",
+  "WHOP_PLAN_PLUS_MONTH_NO_TRIAL",
+  "WHOP_PLAN_PLUS_YEAR_NO_TRIAL",
+  "WHOP_PLAN_PRO_MONTH_NO_TRIAL",
+  "WHOP_PLAN_PRO_YEAR_NO_TRIAL",
+  "WHOP_PLAN_MAX_MONTH_NO_TRIAL",
+  "WHOP_PLAN_MAX_YEAR_NO_TRIAL",
 ] as const;
 
 const schema = z
@@ -47,6 +53,12 @@ const schema = z
     WHOP_PLAN_PRO_YEAR: whopPlan,
     WHOP_PLAN_MAX_MONTH: whopPlan,
     WHOP_PLAN_MAX_YEAR: whopPlan,
+    WHOP_PLAN_PLUS_MONTH_NO_TRIAL: whopPlan,
+    WHOP_PLAN_PLUS_YEAR_NO_TRIAL: whopPlan,
+    WHOP_PLAN_PRO_MONTH_NO_TRIAL: whopPlan,
+    WHOP_PLAN_PRO_YEAR_NO_TRIAL: whopPlan,
+    WHOP_PLAN_MAX_MONTH_NO_TRIAL: whopPlan,
+    WHOP_PLAN_MAX_YEAR_NO_TRIAL: whopPlan,
     RESEND_API_KEY: optional,
     EMAIL_FROM: z.string().default("ElevateStudio <no-reply@localhost>"),
     R2_ENDPOINT: optional.pipe(z.url().optional()),

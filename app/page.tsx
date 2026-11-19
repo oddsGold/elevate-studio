@@ -1,8 +1,9 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { ApiError } from "@/server/http/errors";
 import { signAssetLink } from "@/server/modules/assets";
+import { mustChoosePlan } from "@/server/modules/billing/account";
 import { listFolders, requireOwnedFolder } from "@/server/modules/folders";
 import {
   ALL_PROJECTS_LIMIT,
@@ -62,6 +63,7 @@ export default async function HomePage({ searchParams }: PageProps<"/">) {
 
   if (session) {
     const userId = session.userId;
+    if (await mustChoosePlan(userId)) redirect("/pricing?start=1");
     const { rename, folder: folderParam } = await searchParams;
     const folderId = typeof folderParam === "string" ? folderParam : undefined;
     const folder = folderId

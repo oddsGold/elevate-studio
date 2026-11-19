@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { formatBytes, formatDuration, formatRelativeDate } from "./format";
+import {
+  formatBytes,
+  formatDuration,
+  formatRelativeDate,
+  formatStorage,
+  formatUsd,
+} from "./format";
 
 describe("formatRelativeDate", () => {
   const now = new Date(2026, 9, 1, 9, 30);
@@ -37,5 +43,24 @@ describe("formatDuration", () => {
     [3_723_000, "1:02:03"],
   ])("formats %s as %s", (ms, expected) => {
     expect(formatDuration(ms)).toBe(expected);
+  });
+});
+
+describe("formatUsd", () => {
+  it.each([
+    [62_500_000, "$62.50"],
+    [625_000_000, "$625"],
+    [1_250_000_000, "$1,250"],
+  ])("formats %d micro-dollars as %s", (microUsd, expected) => {
+    expect(formatUsd(microUsd)).toBe(expected);
+  });
+});
+
+describe("formatStorage", () => {
+  it.each([
+    [200_000_000_000, "200 GB"],
+    [1_000_000_000_000, "1 TB"],
+  ])("formats a %d-byte quota as %s", (bytes, expected) => {
+    expect(formatStorage(bytes)).toBe(expected);
   });
 });

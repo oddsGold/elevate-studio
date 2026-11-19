@@ -10,13 +10,13 @@ async function main() {
   console.log(`${result.createdProduct ? "Created" : "Found"} product ${result.productId}`);
   for (const variant of result.variants) {
     const action = variant.created ? "created" : "found";
-    console.log(`  ${variant.planId} ${variant.interval}: ${variant.variantId} (${action})`);
+    console.log(`  ${variantEnvKey(variant)}: ${variant.variantId} (${action})`);
     for (const mismatch of variant.mismatches) console.log(`    Warning: ${mismatch}`);
   }
 
   console.log("\nSet these environment variables:");
   for (const variant of result.variants) {
-    console.log(`${variantEnvKey(variant.planId, variant.interval)}=${variant.variantId}`);
+    console.log(`${variantEnvKey(variant)}=${variant.variantId}`);
   }
 
   if (result.variants.some((variant) => variant.mismatches.length > 0)) {

@@ -65,6 +65,7 @@ export const BILLING = {
   usageResetMarkup: 1.6,
   containerReserveShare: 0.01,
   trialDays: 7,
+  paymentRetryDays: 5,
 } as const;
 
 export const PROCESSING_MACHINES = {
