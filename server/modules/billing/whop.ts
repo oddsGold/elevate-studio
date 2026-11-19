@@ -2,8 +2,8 @@ import "server-only";
 import { WhopClient, WhopEnvironment } from "@whop/sdk";
 import { env } from "@/server/env";
 import type { SubscriptionStatus } from "@/server/generated/prisma/client";
-import { PLAN_IDS, type PlanId } from "@/shared/constants/plans";
-import { BILLING_INTERVALS, variantEnvKey, type BillingInterval, type CatalogApi } from "./catalog";
+import type { BillingApi } from "./account";
+import { catalogOffers, variantEnvKey, type CatalogApi, type CatalogOffer } from "./catalog";
 
 export type WhopConfig = {
   apiKey: string;
@@ -45,38 +45,44 @@ export function whopCatalogApi(client: WhopClient): CatalogApi {
   };
 }
 
-export type WhopVariants = Record<PlanId, Record<BillingInterval, string | undefined>>;
-
-export function whopVariants(source: Partial<Record<string, unknown>> = env): WhopVariants {
-  const idOf = (planId: PlanId, interval: BillingInterval) => {
-    const value = source[variantEnvKey(planId, interval)];
-    return typeof value === "string" && value ? value : undefined;
+export function whopBillingApi(config = whopConfig()): BillingApi {
+  const client = whopClient(config);
+  return {
+    accountId: config.accountId,
+    createCheckout: (body) => client.checkoutConfigurations.create(body),
+    manageUrl: async (membershipId) =>
+      (await client.memberships.retrieve({ id: membershipId })).manage_url,
   };
-  return Object.fromEntries(
-    PLAN_IDS.map((planId) => [
-      planId,
-      Object.fromEntries(BILLING_INTERVALS.map((interval) => [interval, idOf(planId, interval)])),
-    ]),
-  ) as WhopVariants;
 }
 
-export function whopVariantId(
-  planId: PlanId,
-  interval: BillingInterval,
-  variants = whopVariants(),
-) {
-  const id = variants[planId][interval];
-  if (!id) throw new Error(`${variantEnvKey(planId, interval)} is not set`);
+export type WhopVariant = CatalogOffer & { variantId: string | undefined };
+
+export function whopVariants(source: Partial<Record<string, unknown>> = env): WhopVariant[] {
+  return catalogOffers().map((offer) => {
+    const value = source[variantEnvKey(offer)];
+    return { ...offer, variantId: typeof value === "string" && value ? value : undefined };
+  });
+}
+
+export function whopVariantId(offer: CatalogOffer, variants = whopVariants()) {
+  const id = variants.find(
+    (variant) =>
+      variant.planId === offer.planId &&
+      variant.interval === offer.interval &&
+      variant.trial === offer.trial,
+  )?.variantId;
+  if (!id) throw new Error(`${variantEnvKey(offer)} is not set`);
   return id;
 }
 
-export function planOfWhopVariant(variantId: string, variants = whopVariants()) {
-  for (const planId of PLAN_IDS) {
-    for (const interval of BILLING_INTERVALS) {
-      if (variants[planId][interval] === variantId) return { planId, interval };
-    }
-  }
-  return null;
+export function planOfWhopVariant(
+  variantId: string,
+  variants = whopVariants(),
+): CatalogOffer | null {
+  const variant = variants.find((candidate) => candidate.variantId === variantId);
+  return variant
+    ? { planId: variant.planId, interval: variant.interval, trial: variant.trial }
+    : null;
 }
 
 const WHOP_STATUSES: Record<string, SubscriptionStatus> = {

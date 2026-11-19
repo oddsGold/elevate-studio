@@ -16,6 +16,8 @@
   --danger: #e03e1a;
   --danger-hover: #c4381c;
   --danger-text: #fca397;
+  --clip: #1b262b;
+  --clip-accent: #a8c4cc;
 }
 
 @theme inline {
@@ -33,6 +35,8 @@
   --color-danger: var(--danger);
   --color-danger-hover: var(--danger-hover);
   --color-danger-text: var(--danger-text);
+  --color-clip: var(--clip);
+  --color-clip-accent: var(--clip-accent);
 
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 
@@ -63,4 +67,10 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-sans);
+}
+
+@keyframes clip-render {
+  from {
+    transform: scaleX(0);
+  }
 }

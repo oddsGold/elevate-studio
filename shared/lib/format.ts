@@ -35,3 +35,16 @@ export function formatDuration(ms: number | null) {
     ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}`
     : `${minutes}:${seconds}`;
 }
+
+export function formatUsd(microUsd: number) {
+  const dollars = microUsd / 1_000_000;
+  return dollars.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: Number.isInteger(dollars) ? 0 : 2,
+  });
+}
+
+export function formatStorage(bytes: number) {
+  return bytes >= 1000 * GB ? `${bytes / (1000 * GB)} TB` : `${bytes / GB} GB`;
+}

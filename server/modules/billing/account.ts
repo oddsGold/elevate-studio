@@ -1,0 +1,91 @@
+import "server-only";
+import { prisma } from "@/server/db";
+import { env } from "@/server/env";
+import type { SubscriptionStatus } from "@/server/generated/prisma/client";
+import { conflict, notFound, unprocessable } from "@/server/http/errors";
+import { billingOwnerOf } from "@/server/modules/usage/period";
+import type { PlanId } from "@/shared/constants/plans";
+import type { BillingInterval } from "./catalog";
+import { whopBillingApi, whopVariantId } from "./whop";
+
+const OPEN_STATUSES: SubscriptionStatus[] = ["TRIALING", "ACTIVE", "PAST_DUE"];
+
+export type BillingApi = {
+  accountId: string;
+  createCheckout(body: {
+    account_id: string;
+    variant_id: string;
+    metadata: Record<string, string>;
+    redirect_url?: string;
+  }): Promise<{ purchase_url?: string | null }>;
+  manageUrl(membershipId: string): Promise<string | null>;
+};
+
+export function billingAvailable() {
+  return Boolean(env.WHOP_API_KEY && env.WHOP_ENVIRONMENT && env.WHOP_ACCOUNT_ID);
+}
+
+function billingApi() {
+  if (!billingAvailable()) throw unprocessable("Payments are not available yet");
+  return whopBillingApi();
+}
+
+function checkoutReturnUrl() {
+  const url = new URL("/billing?checkout=done", env.BETTER_AUTH_URL);
+  return url.protocol === "https:" ? url.toString() : undefined;
+}
+
+export async function getBillingAccount(userId: string) {
+  const user = await prisma.user.findUniqueOrThrow({
+    where: { id: userId },
+    select: { subscription: true, trialClaim: { select: { userId: true } } },
+  });
+  const subscription = user.subscription;
+  return {
+    subscription,
+    subscribed: Boolean(subscription && OPEN_STATUSES.includes(subscription.status)),
+    trialAvailable: !user.trialClaim && !subscription,
+  };
+}
+
+export async function mustChoosePlan(userId: string) {
+  if (!env.BILLING_ENABLED) return false;
+  const owner = await billingOwnerOf(userId);
+  return !owner.subscription;
+}
+
+export async function startCheckout(
+  userId: string,
+  offer: { planId: PlanId; interval: BillingInterval },
+  api: BillingApi = billingApi(),
+) {
+  const account = await getBillingAccount(userId);
+  if (account.subscribed) {
+    throw conflict("You already have a subscription", { code: "SUBSCRIPTION_EXISTS" });
+  }
+
+  const checkout = await api.createCheckout({
+    account_id: api.accountId,
+    variant_id: whopVariantId({ ...offer, trial: account.trialAvailable }),
+    metadata: {
+      elevate_user_id: userId,
+      elevate_plan: offer.planId,
+      elevate_interval: offer.interval,
+    },
+    redirect_url: checkoutReturnUrl(),
+  });
+  if (!checkout.purchase_url) throw new Error("Whop returned a checkout without a purchase URL");
+  return checkout.purchase_url;
+}
+
+export async function manageBillingUrl(userId: string, api: BillingApi = billingApi()) {
+  const subscription = await prisma.subscription.findUnique({
+    where: { userId },
+    select: { providerSubscriptionId: true },
+  });
+  if (!subscription) throw notFound("Subscription");
+
+  const url = await api.manageUrl(subscription.providerSubscriptionId);
+  if (!url) throw unprocessable("The billing portal is not available for this subscription");
+  return url;
+}
