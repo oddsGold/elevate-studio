@@ -1,8 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useTransition } from "react";
-import { startCheckoutAction } from "@/app/actions/billing";
+import { useState } from "react";
 import {
   BILLING,
   PLAN_IDS,
@@ -11,6 +10,7 @@ import {
   yearlyPriceMicroUsd,
   type PlanId,
 } from "@/shared/constants/plans";
+import { checkoutUrl } from "@/shared/lib/checkout-url";
 import { formatStorage, formatUsd } from "@/shared/lib/format";
 
 type Interval = "MONTH" | "YEAR";
@@ -92,24 +92,8 @@ function WorkClip({ planId }: { planId: PlanId }) {
 
 export function PricingPlans({ available, signedIn, trialAvailable, current }: Props) {
   const [interval, setInterval] = useState<Interval>(current?.interval ?? "YEAR");
-  const [error, setError] = useState<string | null>(null);
-  const [pendingPlan, setPendingPlan] = useState<PlanId | null>(null);
-  const [, startTransition] = useTransition();
 
   const offerLabel = signedIn && !trialAvailable ? "Subscribe" : "Start free trial";
-
-  function subscribe(planId: PlanId) {
-    setError(null);
-    setPendingPlan(planId);
-    startTransition(async () => {
-      const result = await startCheckoutAction(planId, interval);
-      if (!result.ok) {
-        setPendingPlan(null);
-        return setError(result.error);
-      }
-      window.location.assign(result.data);
-    });
-  }
 
   function action(planId: PlanId) {
     if (!available) {
@@ -121,7 +105,10 @@ export function PricingPlans({ available, signedIn, trialAvailable, current }: P
     }
     if (!signedIn) {
       return (
-        <Link href="/signup?callbackUrl=%2Fpricing" className={BUTTON}>
+        <Link
+          href={`/signup?callbackUrl=${encodeURIComponent(checkoutUrl(planId, interval))}`}
+          className={BUTTON}
+        >
           {offerLabel}
         </Link>
       );
@@ -138,14 +125,9 @@ export function PricingPlans({ available, signedIn, trialAvailable, current }: P
       );
     }
     return (
-      <button
-        type="button"
-        onClick={() => subscribe(planId)}
-        disabled={pendingPlan !== null}
-        className={BUTTON}
-      >
-        {pendingPlan === planId ? "Opening checkout…" : offerLabel}
-      </button>
+      <Link href={checkoutUrl(planId, interval)} className={BUTTON}>
+        {offerLabel}
+      </Link>
     );
   }
 
@@ -193,12 +175,6 @@ export function PricingPlans({ available, signedIn, trialAvailable, current }: P
           })}
         </ul>
       </div>
-
-      {error && (
-        <p role="alert" className="text-danger-text text-sm">
-          {error}
-        </p>
-      )}
     </div>
   );
 }

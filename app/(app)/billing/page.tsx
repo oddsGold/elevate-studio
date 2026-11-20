@@ -116,7 +116,7 @@ function SubscriptionStatus({ subscription }: { subscription: Subscription }) {
 
 export default async function BillingPage({ searchParams }: PageProps<"/billing">) {
   const viewer = await requireUser();
-  const [{ grant }, account, { checkout }] = await Promise.all([
+  const [{ grant }, account, { checkout, status }] = await Promise.all([
     billingOwnerOf(viewer.userId),
     getBillingAccount(viewer.userId),
     searchParams,
@@ -138,6 +138,15 @@ export default async function BillingPage({ searchParams }: PageProps<"/billing"
 
       {account.subscription && !(checkout === "done" && !account.subscribed) ? (
         <SubscriptionStatus subscription={account.subscription} />
+      ) : checkout === "done" && (status === "failed" || status === "canceled") ? (
+        <section className="flex flex-col gap-3">
+          <p role="alert" className="text-danger-text">
+            The payment didn&apos;t go through. Nothing was charged.
+          </p>
+          <Link href="/pricing" className={LINK}>
+            Try again
+          </Link>
+        </section>
       ) : checkout === "done" ? (
         <CheckoutPending />
       ) : (

@@ -33,9 +33,10 @@ function fakeApi(manageUrl: string | null = "https://whop.com/billing/manage/mbe
   const checkouts: Parameters<BillingApi["createCheckout"]>[0][] = [];
   const api: BillingApi = {
     accountId: "biz_test",
+    environment: "sandbox",
     async createCheckout(body) {
       checkouts.push(body);
-      return { purchase_url: "https://whop.com/checkout/ch_1" };
+      return { id: "ch_1" };
     },
     manageUrl: vi.fn(async () => manageUrl),
   };
@@ -69,9 +70,14 @@ describe("startCheckout", () => {
     const user = await createUser();
     const { api, checkouts } = fakeApi();
 
-    const url = await startCheckout(user.id, PRO_YEAR, api);
+    const checkout = await startCheckout(user.id, PRO_YEAR, api);
 
-    expect(url).toBe("https://whop.com/checkout/ch_1");
+    expect(checkout).toEqual({
+      checkoutId: "ch_1",
+      environment: "sandbox",
+      returnUrl: "https://app.example.com/billing?checkout=done",
+      trial: true,
+    });
     expect(checkouts).toEqual([
       {
         account_id: "biz_test",
@@ -82,13 +88,14 @@ describe("startCheckout", () => {
     ]);
   });
 
-  it("leaves out the return address when the app is not served over https", async () => {
+  it("returns to the local app but leaves the http address out of Whop's configuration", async () => {
     overrides.BETTER_AUTH_URL = "http://localhost:3000";
     const user = await createUser();
     const { api, checkouts } = fakeApi();
 
-    await startCheckout(user.id, PRO_YEAR, api);
+    const checkout = await startCheckout(user.id, PRO_YEAR, api);
 
+    expect(checkout.returnUrl).toBe("http://localhost:3000/billing?checkout=done");
     expect(checkouts[0]?.redirect_url).toBeUndefined();
   });
 
@@ -99,9 +106,10 @@ describe("startCheckout", () => {
     });
     const { api, checkouts } = fakeApi();
 
-    await startCheckout(user.id, PRO_YEAR, api);
+    const checkout = await startCheckout(user.id, PRO_YEAR, api);
 
     expect(checkouts[0]?.variant_id).toBe("plan_pro_y_paid");
+    expect(checkout.trial).toBe(false);
   });
 
   it("uses the plan without a trial after an ended subscription", async () => {

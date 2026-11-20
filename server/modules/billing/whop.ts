@@ -49,6 +49,7 @@ export function whopBillingApi(config = whopConfig()): BillingApi {
   const client = whopClient(config);
   return {
     accountId: config.accountId,
+    environment: config.environment,
     createCheckout: (body) => client.checkoutConfigurations.create(body),
     manageUrl: async (membershipId) =>
       (await client.memberships.retrieve({ id: membershipId })).manage_url,

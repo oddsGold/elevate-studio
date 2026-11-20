@@ -12,12 +12,13 @@ const OPEN_STATUSES: SubscriptionStatus[] = ["TRIALING", "ACTIVE", "PAST_DUE"];
 
 export type BillingApi = {
   accountId: string;
+  environment: "sandbox" | "production";
   createCheckout(body: {
     account_id: string;
     variant_id: string;
     metadata: Record<string, string>;
     redirect_url?: string;
-  }): Promise<{ purchase_url?: string | null }>;
+  }): Promise<{ id: string }>;
   manageUrl(membershipId: string): Promise<string | null>;
 };
 
@@ -30,9 +31,15 @@ function billingApi() {
   return whopBillingApi();
 }
 
+export type CheckoutStart = {
+  checkoutId: string;
+  environment: "sandbox" | "production";
+  returnUrl: string;
+  trial: boolean;
+};
+
 function checkoutReturnUrl() {
-  const url = new URL("/billing?checkout=done", env.BETTER_AUTH_URL);
-  return url.protocol === "https:" ? url.toString() : undefined;
+  return new URL("/billing?checkout=done", env.BETTER_AUTH_URL).toString();
 }
 
 export async function getBillingAccount(userId: string) {
@@ -58,12 +65,13 @@ export async function startCheckout(
   userId: string,
   offer: { planId: PlanId; interval: BillingInterval },
   api: BillingApi = billingApi(),
-) {
+): Promise<CheckoutStart> {
   const account = await getBillingAccount(userId);
   if (account.subscribed) {
     throw conflict("You already have a subscription", { code: "SUBSCRIPTION_EXISTS" });
   }
 
+  const returnUrl = checkoutReturnUrl();
   const checkout = await api.createCheckout({
     account_id: api.accountId,
     variant_id: whopVariantId({ ...offer, trial: account.trialAvailable }),
@@ -72,10 +80,14 @@ export async function startCheckout(
       elevate_plan: offer.planId,
       elevate_interval: offer.interval,
     },
-    redirect_url: checkoutReturnUrl(),
+    redirect_url: returnUrl.startsWith("https:") ? returnUrl : undefined,
   });
-  if (!checkout.purchase_url) throw new Error("Whop returned a checkout without a purchase URL");
-  return checkout.purchase_url;
+  return {
+    checkoutId: checkout.id,
+    environment: api.environment,
+    returnUrl,
+    trial: account.trialAvailable,
+  };
 }
 
 export async function manageBillingUrl(userId: string, api: BillingApi = billingApi()) {
