@@ -1,5 +1,5 @@
 import "server-only";
-import { WhopClient, WhopEnvironment } from "@whop/sdk";
+import { WhopClient, WhopEnvironment, WhopError } from "@whop/sdk";
 import { env } from "@/server/env";
 import type { SubscriptionStatus } from "@/server/generated/prisma/client";
 import type { BillingApi } from "./account";
@@ -68,13 +68,23 @@ export function whopBillingApi(config = whopConfig()): BillingApi {
   };
 }
 
+export function isAlreadyTerminated(err: unknown) {
+  if (!(err instanceof WhopError) || err.statusCode !== 400) return false;
+  const message = (err.body as { error?: { message?: unknown } } | undefined)?.error?.message;
+  return typeof message === "string" && /already been terminated/i.test(message);
+}
+
 export function whopSyncApi(config = whopConfig()): SyncApi {
   const client = whopClient(config);
   return {
     retrieveMembership: (id) => client.memberships.retrieve({ id }),
     retrievePayment: (id) => client.payments.retrieve({ id }),
     async cancelMembership(id) {
-      await client.memberships.cancel({ id, cancel_at_period_end: false });
+      try {
+        await client.memberships.cancel({ id, cancel_at_period_end: false });
+      } catch (err) {
+        if (!isAlreadyTerminated(err)) throw err;
+      }
     },
     async listMembershipPayments(id) {
       const payments = [];

@@ -1,5 +1,12 @@
+import { WhopError } from "@whop/sdk";
 import { describe, expect, it } from "vitest";
-import { planOfWhopVariant, subscriptionStatusFromWhop, whopVariantId, whopVariants } from "./whop";
+import {
+  isAlreadyTerminated,
+  planOfWhopVariant,
+  subscriptionStatusFromWhop,
+  whopVariantId,
+  whopVariants,
+} from "./whop";
 
 const SOURCE = {
   WHOP_PLAN_PLUS_MONTH: "plan_plus_m",
@@ -62,5 +69,26 @@ describe("subscriptionStatusFromWhop", () => {
 
   it("refuses a status it does not know", () => {
     expect(() => subscriptionStatusFromWhop("paused")).toThrow("Unknown Whop membership status");
+  });
+});
+
+describe("isAlreadyTerminated", () => {
+  const whopError = (statusCode: number, message: string) =>
+    new WhopError({ statusCode, body: { error: { type: "bad_request", message } } });
+
+  it("treats cancelling a membership Whop already ended as done", () => {
+    expect(
+      isAlreadyTerminated(whopError(400, "This membership has already been terminated.")),
+    ).toBe(true);
+  });
+
+  it("keeps every other error", () => {
+    expect(isAlreadyTerminated(whopError(400, "Invalid membership"))).toBe(false);
+    expect(
+      isAlreadyTerminated(whopError(404, "This membership has already been terminated.")),
+    ).toBe(false);
+    expect(isAlreadyTerminated(new Error("This membership has already been terminated."))).toBe(
+      false,
+    );
   });
 });
