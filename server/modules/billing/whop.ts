@@ -74,6 +74,10 @@ export function isAlreadyTerminated(err: unknown) {
   return typeof message === "string" && /already been terminated/i.test(message);
 }
 
+export function isWhopNotFound(err: unknown) {
+  return err instanceof WhopError && err.statusCode === 404;
+}
+
 export function whopSyncApi(config = whopConfig()): SyncApi {
   const client = whopClient(config);
   return {
