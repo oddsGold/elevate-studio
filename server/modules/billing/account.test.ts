@@ -29,7 +29,10 @@ vi.mock("@/server/env", async (importOriginal) => {
 const START = new Date("2026-11-02T10:15:00Z");
 const PRO_YEAR = { planId: "PRO", interval: "YEAR" } as const;
 
-function fakeApi(manageUrl: string | null = "https://whop.com/billing/manage/mber_1/") {
+function fakeApi(
+  manageUrl: string | null = "https://whop.com/billing/manage/mber_1/",
+  members: Record<string, string[]> = {},
+) {
   const checkouts: Parameters<BillingApi["createCheckout"]>[0][] = [];
   const api: BillingApi = {
     accountId: "biz_test",
@@ -39,6 +42,7 @@ function fakeApi(manageUrl: string | null = "https://whop.com/billing/manage/mbe
       return { id: "ch_1" };
     },
     manageUrl: vi.fn(async () => manageUrl),
+    memberIdsByEmail: vi.fn(async (email: string) => members[email] ?? []),
   };
   return { api, checkouts };
 }
@@ -112,6 +116,36 @@ describe("startCheckout", () => {
     expect(checkout.trial).toBe(false);
   });
 
+  it("uses the plan without a trial when the Whop buyer with this email had one on another account", async () => {
+    const other = await createUser();
+    await prisma.trialClaim.create({
+      data: {
+        userId: other.id,
+        provider: "WHOP",
+        providerSubscriptionId: "mem_other",
+        whopMemberId: "mber_1",
+      },
+    });
+    const user = await createUser({ email: "buyer@example.com" });
+    const { api, checkouts } = fakeApi(null, { "buyer@example.com": ["mber_1"] });
+
+    const checkout = await startCheckout(user.id, PRO_YEAR, api);
+
+    expect(checkouts[0]?.variant_id).toBe("plan_pro_y_paid");
+    expect(checkout.trial).toBe(false);
+  });
+
+  it("still offers the trial when the Whop lookup fails", async () => {
+    const user = await createUser();
+    const { api, checkouts } = fakeApi();
+    vi.mocked(api.memberIdsByEmail).mockRejectedValueOnce(new Error("Whop is down"));
+    vi.spyOn(console, "error").mockImplementationOnce(() => {});
+
+    await startCheckout(user.id, PRO_YEAR, api);
+
+    expect(checkouts[0]?.variant_id).toBe("plan_pro_y");
+  });
+
   it("uses the plan without a trial after an ended subscription", async () => {
     const user = await createUser();
     await subscribe(user.id, "CANCELED");
@@ -153,6 +187,25 @@ describe("getBillingAccount", () => {
       subscribed: true,
       trialAvailable: false,
     });
+  });
+
+  it("reports a refused trial until the account subscribes", async () => {
+    const user = await createUser();
+    await prisma.trialClaim.create({
+      data: {
+        userId: user.id,
+        provider: "WHOP",
+        providerSubscriptionId: "mem_refused",
+        deniedAt: START,
+      },
+    });
+    expect(await getBillingAccount(user.id)).toMatchObject({
+      trialAvailable: false,
+      trialRefused: true,
+    });
+
+    await subscribe(user.id, "ACTIVE");
+    expect((await getBillingAccount(user.id)).trialRefused).toBe(false);
   });
 });
 

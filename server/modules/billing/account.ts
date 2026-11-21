@@ -20,6 +20,7 @@ export type BillingApi = {
     redirect_url?: string;
   }): Promise<{ id: string }>;
   manageUrl(membershipId: string): Promise<string | null>;
+  memberIdsByEmail(email: string): Promise<string[]>;
 };
 
 export function billingAvailable() {
@@ -45,14 +46,33 @@ function checkoutReturnUrl() {
 export async function getBillingAccount(userId: string) {
   const user = await prisma.user.findUniqueOrThrow({
     where: { id: userId },
-    select: { subscription: true, trialClaim: { select: { userId: true } } },
+    select: {
+      email: true,
+      subscription: true,
+      trialClaim: { select: { deniedAt: true } },
+    },
   });
   const subscription = user.subscription;
   return {
+    email: user.email,
     subscription,
     subscribed: Boolean(subscription && OPEN_STATUSES.includes(subscription.status)),
     trialAvailable: !user.trialClaim && !subscription,
+    trialRefused: Boolean(user.trialClaim?.deniedAt) && !subscription,
   };
+}
+
+async function trialUsedByWhopBuyer(userId: string, email: string, api: BillingApi) {
+  const memberIds = await api.memberIdsByEmail(email).catch((err: unknown) => {
+    console.error("Whop member lookup failed:", err);
+    return [];
+  });
+  if (!memberIds.length) return false;
+  const claim = await prisma.trialClaim.findFirst({
+    where: { userId: { not: userId }, whopMemberId: { in: memberIds } },
+    select: { userId: true },
+  });
+  return Boolean(claim);
 }
 
 export async function mustChoosePlan(userId: string) {
@@ -71,10 +91,11 @@ export async function startCheckout(
     throw conflict("You already have a subscription", { code: "SUBSCRIPTION_EXISTS" });
   }
 
+  const trial = account.trialAvailable && !(await trialUsedByWhopBuyer(userId, account.email, api));
   const returnUrl = checkoutReturnUrl();
   const checkout = await api.createCheckout({
     account_id: api.accountId,
-    variant_id: whopVariantId({ ...offer, trial: account.trialAvailable }),
+    variant_id: whopVariantId({ ...offer, trial }),
     metadata: {
       elevate_user_id: userId,
       elevate_plan: offer.planId,
@@ -86,7 +107,7 @@ export async function startCheckout(
     checkoutId: checkout.id,
     environment: api.environment,
     returnUrl,
-    trial: account.trialAvailable,
+    trial,
   };
 }
 

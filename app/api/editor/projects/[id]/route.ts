@@ -6,7 +6,7 @@ import { toEditorProjectDTO } from "@/server/modules/projects/editor-dto";
 
 type Params = { id: string };
 
-export const GET = projectRoute<Params>(async (_req, { params, userId, viewer }) => {
+export const GET = projectRoute<Params>("read", async (_req, { params, userId, viewer }) => {
   const { id } = await params;
   const project = viewer.serviceAccount
     ? await requireOwnedProject(userId, id)
@@ -18,7 +18,7 @@ export const GET = projectRoute<Params>(async (_req, { params, userId, viewer })
   });
 });
 
-export const PATCH = projectRoute<Params>(async (req, { params, userId }) => {
+export const PATCH = projectRoute<Params>("write", async (req, { params, userId }) => {
   const { id } = await params;
   const project = await updateProjectMetadata(userId, id, await req.json().catch(() => ({})));
   return NextResponse.json({ project: toEditorProjectDTO(project) });

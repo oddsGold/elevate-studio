@@ -4,13 +4,13 @@ import { leaveEditSession, touchEditSession } from "@/server/modules/projects/se
 
 type Params = { id: string };
 
-export const POST = projectRoute<Params>(async (req, { params, userId }) => {
+export const POST = projectRoute<Params>("read", async (req, { params, userId }) => {
   const { id } = await params;
   const status = await touchEditSession(userId, id, await req.json().catch(() => ({})));
   return NextResponse.json(status);
 });
 
-export const DELETE = projectRoute<Params>(async (req, { params, userId }) => {
+export const DELETE = projectRoute<Params>("read", async (req, { params, userId }) => {
   const { id } = await params;
   await leaveEditSession(userId, id, await req.json().catch(() => ({})));
   return NextResponse.json({ ok: true });

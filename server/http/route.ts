@@ -9,6 +9,7 @@ import {
   toErrorResponse,
   unauthorized,
 } from "@/server/http/errors";
+import { assertProjectAction, type ProjectAction } from "@/server/modules/access";
 import {
   SIGNATURE_HEADER,
   TIMESTAMP_HEADER,
@@ -49,11 +50,14 @@ export function authedRoute<P extends Params = Params>(
 }
 
 export function projectRoute<P extends Params & { id: string }>(
+  action: ProjectAction,
   handler: Handler<P, { viewer: Viewer; userId: string }>,
 ) {
   return authedRoute<P>(async (req, ctx) => {
     const { id } = await ctx.params;
-    return handler(req, { ...ctx, userId: await actingUserId(ctx.viewer, id) });
+    const userId = await actingUserId(ctx.viewer, id);
+    if (!ctx.viewer.serviceAccount) await assertProjectAction(userId, action);
+    return handler(req, { ...ctx, userId });
   });
 }
 

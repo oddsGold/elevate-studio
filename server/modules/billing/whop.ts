@@ -4,6 +4,7 @@ import { env } from "@/server/env";
 import type { SubscriptionStatus } from "@/server/generated/prisma/client";
 import type { BillingApi } from "./account";
 import { catalogOffers, variantEnvKey, type CatalogApi, type CatalogOffer } from "./catalog";
+import type { SyncApi } from "./sync";
 
 export type WhopConfig = {
   apiKey: string;
@@ -53,6 +54,54 @@ export function whopBillingApi(config = whopConfig()): BillingApi {
     createCheckout: (body) => client.checkoutConfigurations.create(body),
     manageUrl: async (membershipId) =>
       (await client.memberships.retrieve({ id: membershipId })).manage_url,
+    async memberIdsByEmail(email) {
+      const wanted = email.toLowerCase();
+      const ids: string[] = [];
+      for await (const member of await client.members.list({
+        account_id: config.accountId,
+        query: email,
+      })) {
+        if (member.email?.toLowerCase() === wanted) ids.push(member.id);
+      }
+      return ids;
+    },
+  };
+}
+
+export function whopSyncApi(config = whopConfig()): SyncApi {
+  const client = whopClient(config);
+  return {
+    retrieveMembership: (id) => client.memberships.retrieve({ id }),
+    retrievePayment: (id) => client.payments.retrieve({ id }),
+    async cancelMembership(id) {
+      await client.memberships.cancel({ id, cancel_at_period_end: false });
+    },
+    async listMembershipPayments(id) {
+      const payments = [];
+      for await (const payment of await client.payments.list({ membership_id: id })) {
+        payments.push(payment);
+      }
+      return payments;
+    },
+    async refundPayment(id) {
+      await client.payments.refund({ id });
+    },
+    async cardFingerprints(membership) {
+      if (!membership.member_id) return [];
+      const used = new Set<string>();
+      for await (const payment of await client.payments.list({ membership_id: membership.id })) {
+        if (payment.payment_method_id) used.add(payment.payment_method_id);
+      }
+      const fingerprints: string[] = [];
+      for await (const method of await client.paymentMethods.list({
+        member_id: membership.member_id,
+      })) {
+        if (used.size && !used.has(method.id)) continue;
+        if ("card" in method && method.card?.fingerprint)
+          fingerprints.push(method.card.fingerprint);
+      }
+      return fingerprints;
+    },
   };
 }
 

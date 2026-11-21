@@ -4,7 +4,7 @@ import { presignDerived } from "@/server/modules/assets";
 
 type Params = { id: string; assetId: string };
 
-export const POST = projectRoute<Params>(async (req, { params, userId }) => {
+export const POST = projectRoute<Params>("write", async (req, { params, userId }) => {
   const { id, assetId } = await params;
   return NextResponse.json(
     await presignDerived(userId, id, assetId, await req.json().catch(() => ({}))),

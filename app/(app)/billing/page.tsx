@@ -147,6 +147,17 @@ export default async function BillingPage({ searchParams }: PageProps<"/billing"
             Try again
           </Link>
         </section>
+      ) : account.trialRefused ? (
+        <section className="flex flex-col gap-3">
+          <p role="alert" className="text-danger-text">
+            The free trial was already used with this card or Whop account, so this trial was
+            canceled. Nothing was charged.
+          </p>
+          <p className="text-muted text-sm">Choose a plan to subscribe. It starts right away.</p>
+          <Link href="/pricing" className={LINK}>
+            See plans
+          </Link>
+        </section>
       ) : checkout === "done" ? (
         <CheckoutPending />
       ) : (

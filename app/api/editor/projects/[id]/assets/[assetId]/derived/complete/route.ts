@@ -5,7 +5,7 @@ import { toEditorAssetDTO } from "@/server/modules/assets/editor-dto";
 
 type Params = { id: string; assetId: string };
 
-export const POST = projectRoute<Params>(async (req, { params, userId }) => {
+export const POST = projectRoute<Params>("write", async (req, { params, userId }) => {
   const { id, assetId } = await params;
   const asset = await completeDerived(userId, id, assetId, await req.json().catch(() => ({})));
   return NextResponse.json({ asset: toEditorAssetDTO(asset) });
