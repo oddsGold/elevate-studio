@@ -66,6 +66,7 @@ export const BILLING = {
   containerReserveShare: 0.01,
   trialDays: 7,
   paymentRetryDays: 5,
+  filesKeptDays: 7,
 } as const;
 
 export const PROCESSING_MACHINES = {

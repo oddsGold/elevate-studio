@@ -68,6 +68,28 @@ export function assertCanCreate(access: Access) {
   throw paymentRequired("Subscription required", { code: "SUBSCRIPTION_REQUIRED" });
 }
 
+export type ProjectAction = "read" | "write" | "remove";
+export type ProjectAccess = "edit" | "read" | "none";
+
+export function projectAccessOf(
+  input: Pick<AccessInput, "billingEnabled" | "subscription">,
+): ProjectAccess {
+  if (!input.billingEnabled) return "edit";
+  const subscription = input.subscription;
+  if (!subscription || !isPlanId(subscription.planId)) return "none";
+  return EDITOR_STATUSES.includes(subscription.status) ? "edit" : "read";
+}
+
+export function assertProjectAccess(access: ProjectAccess, action: ProjectAction) {
+  if (access === "edit") return;
+  if (access === "none") {
+    throw paymentRequired("Subscription required", { code: "SUBSCRIPTION_REQUIRED" });
+  }
+  if (action === "write") {
+    throw paymentRequired("Subscription ended", { code: "SUBSCRIPTION_ENDED" });
+  }
+}
+
 export function assertStorageAvailable(access: Access, bytes: bigint) {
   assertCanCreate(access);
   if (access.unlimited) return;

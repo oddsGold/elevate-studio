@@ -3,7 +3,9 @@ import { ApiError } from "@/server/http/errors";
 import { PLANS } from "@/shared/constants/plans";
 import {
   assertCanCreate,
+  assertProjectAccess,
   assertStorageAvailable,
+  projectAccessOf,
   resolveAccess,
   type AccessInput,
   type SubscriptionStatus,
@@ -121,5 +123,44 @@ describe("assertStorageAvailable", () => {
       status: 402,
       code: "PAYMENT_OVERDUE",
     });
+  });
+});
+
+describe("project access", () => {
+  const access = (subscription: AccessInput["subscription"], billingEnabled = true) =>
+    projectAccessOf({ billingEnabled, subscription });
+
+  it("lets everyone edit while billing is off", () => {
+    expect(access(null, false)).toBe("edit");
+  });
+
+  it("lets open subscriptions edit, ended ones read and nobody else in", () => {
+    const of = (status: SubscriptionStatus) => access({ status, planId: "PLUS" });
+    expect(of("TRIALING")).toBe("edit");
+    expect(of("ACTIVE")).toBe("edit");
+    expect(of("PAST_DUE")).toBe("edit");
+    expect(of("CANCELED")).toBe("read");
+    expect(of("EXPIRED")).toBe("read");
+    expect(access(null)).toBe("none");
+    expect(access({ status: "ACTIVE", planId: "GOLD" })).toBe("none");
+  });
+
+  it("allows reading and removing after the subscription ended but not saving", () => {
+    expect(errorOf(() => assertProjectAccess("read", "read"))).toBeNull();
+    expect(errorOf(() => assertProjectAccess("read", "remove"))).toBeNull();
+    expect(errorOf(() => assertProjectAccess("read", "write"))).toEqual({
+      status: 402,
+      code: "SUBSCRIPTION_ENDED",
+    });
+  });
+
+  it("refuses everything without a subscription", () => {
+    for (const action of ["read", "write", "remove"] as const) {
+      expect(errorOf(() => assertProjectAccess("none", action))).toEqual({
+        status: 402,
+        code: "SUBSCRIPTION_REQUIRED",
+      });
+    }
+    expect(errorOf(() => assertProjectAccess("edit", "write"))).toBeNull();
   });
 });

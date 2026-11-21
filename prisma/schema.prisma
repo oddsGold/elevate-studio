@@ -150,8 +150,13 @@ model TrialClaim {
   user                   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   provider               BillingProvider
   providerSubscriptionId String
+  whopMemberId           String?
+  cardFingerprint        String?
+  deniedAt               DateTime?
   createdAt              DateTime        @default(now())
 
+  @@index([whopMemberId])
+  @@index([cardFingerprint])
   @@map("trial_claim")
 }
 

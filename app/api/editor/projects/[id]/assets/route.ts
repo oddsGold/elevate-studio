@@ -4,7 +4,7 @@ import { listProjectAssets } from "@/server/modules/assets";
 
 type Params = { id: string };
 
-export const GET = projectRoute<Params>(async (_req, { params, userId }) => {
+export const GET = projectRoute<Params>("read", async (_req, { params, userId }) => {
   const { id } = await params;
   return NextResponse.json({ assets: await listProjectAssets(userId, id) });
 });

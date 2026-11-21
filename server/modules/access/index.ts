@@ -1,9 +1,9 @@
 import "server-only";
 import { env } from "@/server/env";
 import { billingOwnerOf, currentUsagePeriod } from "@/server/modules/usage/period";
-import { resolveAccess } from "./rules";
+import { assertProjectAccess, projectAccessOf, resolveAccess, type ProjectAction } from "./rules";
 
-export { assertCanCreate, assertStorageAvailable, type Access } from "./rules";
+export { assertCanCreate, assertStorageAvailable, type Access, type ProjectAction } from "./rules";
 
 export async function getAccess(userId: string, now = new Date()) {
   const owner = await billingOwnerOf(userId, now);
@@ -15,4 +15,13 @@ export async function getAccess(userId: string, now = new Date()) {
     usage,
     storageUsedBytes: owner.storageUsedBytes,
   });
+}
+
+export async function assertProjectAction(userId: string, action: ProjectAction, now = new Date()) {
+  if (!env.BILLING_ENABLED) return;
+  const owner = await billingOwnerOf(userId, now);
+  assertProjectAccess(
+    projectAccessOf({ billingEnabled: true, subscription: owner.subscription }),
+    action,
+  );
 }

@@ -5,7 +5,7 @@ import { toEditorProjectDTO } from "@/server/modules/projects/editor-dto";
 
 type Params = { id: string };
 
-export const POST = projectRoute<Params>(async (req, { params, userId }) => {
+export const POST = projectRoute<Params>("write", async (req, { params, userId }) => {
   const { id } = await params;
   const project = await completeProjectData(userId, id, await req.json().catch(() => ({})));
   return NextResponse.json({ project: toEditorProjectDTO(project) });
