@@ -2,7 +2,7 @@ import "server-only";
 import { prisma } from "@/server/db";
 import type { Prisma, Subscription, SubscriptionStatus } from "@/server/generated/prisma/client";
 import { BILLING } from "@/shared/constants/plans";
-import { planOfWhopVariant, subscriptionStatusFromWhop } from "./whop";
+import { isWhopNotFound, planOfWhopVariant, subscriptionStatusFromWhop } from "./whop";
 
 type Tx = Prisma.TransactionClient;
 
@@ -264,7 +264,15 @@ export async function syncWhopPayment(paymentId: string, api: SyncApi, now = new
   const payment = await api.retrievePayment(paymentId);
   if (!payment.membership_id) return { outcome: "ignored", reason: "no membership" } as const;
 
-  const result = await syncWhopMembership(payment.membership_id, api, now);
+  let result: SyncResult;
+  try {
+    result = await syncWhopMembership(payment.membership_id, api, now);
+  } catch (err) {
+    if (payment.status !== "paid" && isWhopNotFound(err)) {
+      return { outcome: "ignored", reason: "no membership" } as const;
+    }
+    throw err;
+  }
   if (result.outcome === "synced" && payment.status === "paid" && payment.payment_method_id) {
     await prisma.user.update({
       where: { id: result.userId },

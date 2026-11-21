@@ -1,3 +1,4 @@
+import { WhopError } from "@whop/sdk";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
 import { createUser, resetDatabase } from "@/test/db";
@@ -515,5 +516,24 @@ describe("syncWhopPayment", () => {
     expect(
       (await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).whopPaymentMethodId,
     ).toBeNull();
+  });
+
+  it("skips a declined payment whose membership Whop never created", async () => {
+    const user = await createUser();
+    const { api } = fakeApi([], [payment({ status: "failed", membership_id: "mem_gone" })]);
+    api.retrieveMembership.mockRejectedValueOnce(new WhopError({ statusCode: 404 }));
+
+    expect(await syncWhopPayment("pay_1", api, NOW)).toEqual({
+      outcome: "ignored",
+      reason: "no membership",
+    });
+    expect(await prisma.subscription.findUnique({ where: { userId: user.id } })).toBeNull();
+  });
+
+  it("asks Whop to retry a paid payment whose membership is not there yet", async () => {
+    const { api } = fakeApi([], [payment({ membership_id: "mem_soon" })]);
+    api.retrieveMembership.mockRejectedValueOnce(new WhopError({ statusCode: 404 }));
+
+    await expect(syncWhopPayment("pay_1", api, NOW)).rejects.toBeInstanceOf(WhopError);
   });
 });
