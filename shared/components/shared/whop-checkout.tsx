@@ -9,6 +9,7 @@ type Props = {
   environment: "sandbox" | "production";
   returnUrl: string;
   email: string;
+  onSetup?: (setupIntentId: string) => void;
 };
 
 const APPEARANCE: Appearance = {
@@ -27,7 +28,7 @@ function Loading() {
   );
 }
 
-export function WhopCheckout({ checkoutId, environment, returnUrl, email }: Props) {
+export function WhopCheckout({ checkoutId, environment, returnUrl, email, onSetup }: Props) {
   const elements = useSyncExternalStore(subscribe, loadWhop, () => null);
   const [error, setError] = useState<string | null>(null);
 
@@ -50,7 +51,11 @@ export function WhopCheckout({ checkoutId, environment, returnUrl, email }: Prop
       <Checkout
         checkoutConfiguration={checkoutId}
         returnUrl={returnUrl}
-        onComplete={() => window.location.assign(returnUrl)}
+        onComplete={(completion) =>
+          completion.result === "setup" && onSetup
+            ? onSetup(completion.setupIntentId)
+            : window.location.assign(returnUrl)
+        }
         fallback={<Loading />}
       >
         <CheckoutElement buyerEmail={email} onError={(event) => setError(event.message)} />

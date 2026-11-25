@@ -1,10 +1,22 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import type { Subscription } from "@/server/generated/prisma/client";
-import { getBillingAccount } from "@/server/modules/billing/account";
+import { billingAvailable, getBillingAccount } from "@/server/modules/billing/account";
+import {
+  currentCard,
+  listBillingPayments,
+  type BillingCard,
+  type BillingPayment,
+} from "@/server/modules/billing/manage";
 import { billingOwnerOf } from "@/server/modules/usage/period";
 import { requireUser } from "@/server/session";
-import { CheckoutPending, ManagePaymentButton } from "@/shared/components/shared/billing-actions";
+import {
+  CancelSubscriptionButton,
+  CardChangePending,
+  CheckoutPending,
+  ReceiptButton,
+  ResumeSubscriptionButton,
+} from "@/shared/components/shared/billing-actions";
 import { LocalTime } from "@/shared/components/shared/local-time";
 import {
   BILLING,
@@ -33,6 +45,73 @@ function at(date: Date) {
   return <LocalTime iso={date.toISOString()} />;
 }
 
+function money({ currency, amount }: { currency: string; amount: string }) {
+  return Number(amount).toLocaleString("en-US", {
+    style: "currency",
+    currency: currency.toUpperCase(),
+  });
+}
+
+function cardName(card: BillingCard) {
+  const brand = card.brand.charAt(0).toUpperCase() + card.brand.slice(1);
+  const expires =
+    card.expMonth && card.expYear
+      ? ` · ${card.expired ? "expired" : "expires"} ${String(card.expMonth).padStart(2, "0")}/${String(card.expYear).slice(-2)}`
+      : "";
+  return `${brand} •••• ${card.last4}${expires}`;
+}
+
+const PAYMENT_LABELS: Record<BillingPayment["status"], string> = {
+  PAID: "Paid",
+  REFUNDED: "Refunded",
+  FAILED: "Failed",
+  PENDING: "Pending",
+};
+
+function PaymentHistory({ payments }: { payments: BillingPayment[] | null }) {
+  if (payments === null) {
+    return (
+      <p className="text-muted text-sm">
+        Your payments can&apos;t be loaded right now. Try again later.
+      </p>
+    );
+  }
+  if (!payments.length) return null;
+  return (
+    <section className="flex flex-col gap-3">
+      <h2 className="text-xl font-semibold">Payments</h2>
+      <ul className="divide-border flex flex-col divide-y text-sm">
+        {payments.map((payment) => (
+          <li key={payment.id} className="flex items-start justify-between gap-4 py-3">
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span>
+                {at(payment.at)}
+                {payment.trialStart && " · Free trial started"}
+              </span>
+              <span className="text-muted truncate">
+                {PAYMENT_LABELS[payment.status]}
+                {payment.card && <> · {payment.card}</>}
+              </span>
+            </div>
+            <div className="flex shrink-0 flex-col items-end gap-0.5 tabular-nums">
+              {payment.amount && <span>{money(payment.amount)}</span>}
+              {payment.charged && (
+                <span className="text-muted text-xs">charged {money(payment.charged)}</span>
+              )}
+              {payment.receipt && <ReceiptButton paymentId={payment.id} />}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+const CARD_NOTICES: Record<string, string> = {
+  saved: "Your new card is saved. Your next payments use it.",
+  retried: "Your new card is saved, and we retried your last payment on it.",
+};
+
 function planOf(subscription: Subscription) {
   if (!(PLAN_IDS as readonly string[]).includes(subscription.planId)) return null;
   const plan = PLANS[subscription.planId as PlanId];
@@ -43,7 +122,13 @@ function planOf(subscription: Subscription) {
   };
 }
 
-function SubscriptionStatus({ subscription }: { subscription: Subscription }) {
+function SubscriptionStatus({
+  subscription,
+  card,
+}: {
+  subscription: Subscription;
+  card: BillingCard | null;
+}) {
   const plan = planOf(subscription);
   const ended = subscription.status === "CANCELED" || subscription.status === "EXPIRED";
 
@@ -85,8 +170,8 @@ function SubscriptionStatus({ subscription }: { subscription: Subscription }) {
               .
             </>
           )}{" "}
-          Update your card in Manage payment. New projects and uploads are paused until the payment
-          goes through.
+          Change your card to pay now. New projects and uploads are paused until the payment goes
+          through.
         </p>
       )}
 
@@ -104,7 +189,21 @@ function SubscriptionStatus({ subscription }: { subscription: Subscription }) {
         </p>
       )}
 
-      <ManagePaymentButton />
+      {!ended && (
+        <>
+          <p className="text-sm">
+            {card ? cardName(card) : "Card on file with Whop"} ·{" "}
+            <Link href="/billing/card" className="text-brand hover:text-brand-hover">
+              Change card
+            </Link>
+          </p>
+          {subscription.cancelAtPeriodEnd ? (
+            <ResumeSubscriptionButton />
+          ) : (
+            <CancelSubscriptionButton trial={subscription.status === "TRIALING"} />
+          )}
+        </>
+      )}
       {ended && (
         <Link href="/pricing" className={LINK}>
           See plans
@@ -116,15 +215,41 @@ function SubscriptionStatus({ subscription }: { subscription: Subscription }) {
 
 export default async function BillingPage({ searchParams }: PageProps<"/billing">) {
   const viewer = await requireUser();
-  const [{ grant }, account, { checkout, status }] = await Promise.all([
+  const [{ grant }, account, { checkout, status, card: cardResult }] = await Promise.all([
     billingOwnerOf(viewer.userId),
     getBillingAccount(viewer.userId),
     searchParams,
+  ]);
+  const whop = billingAvailable();
+  const [card, payments] = await Promise.all([
+    whop && account.subscribed
+      ? currentCard(viewer.userId).catch((err: unknown) => {
+          console.error("Whop card lookup failed:", err);
+          return null;
+        })
+      : null,
+    whop
+      ? listBillingPayments(viewer.userId).catch((err: unknown) => {
+          console.error("Whop payment list failed:", err);
+          return null;
+        })
+      : [],
   ]);
 
   return (
     <main className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-16">
       <h1 className="text-3xl font-semibold">Billing</h1>
+
+      {cardResult === "done" ? (
+        <CardChangePending />
+      ) : (
+        typeof cardResult === "string" &&
+        CARD_NOTICES[cardResult] && (
+          <p role="status" className="text-muted">
+            {CARD_NOTICES[cardResult]}
+          </p>
+        )
+      )}
 
       {grant && (
         <section className="flex flex-col gap-1">
@@ -137,7 +262,7 @@ export default async function BillingPage({ searchParams }: PageProps<"/billing"
       )}
 
       {account.subscription && !(checkout === "done" && !account.subscribed) ? (
-        <SubscriptionStatus subscription={account.subscription} />
+        <SubscriptionStatus subscription={account.subscription} card={card} />
       ) : checkout === "done" && (status === "failed" || status === "canceled") ? (
         <section className="flex flex-col gap-3">
           <p role="alert" className="text-danger-text">
@@ -170,6 +295,8 @@ export default async function BillingPage({ searchParams }: PageProps<"/billing"
           </section>
         )
       )}
+
+      <PaymentHistory payments={payments} />
     </main>
   );
 }

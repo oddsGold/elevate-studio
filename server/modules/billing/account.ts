@@ -2,7 +2,7 @@ import "server-only";
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
 import type { SubscriptionStatus } from "@/server/generated/prisma/client";
-import { conflict, notFound, unprocessable } from "@/server/http/errors";
+import { conflict, unprocessable } from "@/server/http/errors";
 import { billingOwnerOf } from "@/server/modules/usage/period";
 import type { PlanId } from "@/shared/constants/plans";
 import type { BillingInterval } from "./catalog";
@@ -19,7 +19,6 @@ export type BillingApi = {
     metadata: Record<string, string>;
     redirect_url?: string;
   }): Promise<{ id: string }>;
-  manageUrl(membershipId: string): Promise<string | null>;
   memberIdsByEmail(email: string): Promise<string[]>;
 };
 
@@ -109,16 +108,4 @@ export async function startCheckout(
     returnUrl,
     trial,
   };
-}
-
-export async function manageBillingUrl(userId: string, api: BillingApi = billingApi()) {
-  const subscription = await prisma.subscription.findUnique({
-    where: { userId },
-    select: { providerSubscriptionId: true },
-  });
-  if (!subscription) throw notFound("Subscription");
-
-  const url = await api.manageUrl(subscription.providerSubscriptionId);
-  if (!url) throw unprocessable("The billing portal is not available for this subscription");
-  return url;
 }

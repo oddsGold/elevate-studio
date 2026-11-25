@@ -6,6 +6,7 @@ type Props = {
   title: string;
   message: string;
   confirmLabel?: string;
+  cancelLabel?: string;
   pending?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
@@ -15,6 +16,7 @@ export function ConfirmDialog({
   title,
   message,
   confirmLabel = "Delete",
+  cancelLabel = "Cancel",
   pending = false,
   onConfirm,
   onCancel,
@@ -50,7 +52,7 @@ export function ConfirmDialog({
             onClick={onCancel}
             className="border-border-strong hover:bg-raised-hover rounded-ui h-6 border px-2"
           >
-            Cancel
+            {cancelLabel}
           </button>
           <button
             type="button"
