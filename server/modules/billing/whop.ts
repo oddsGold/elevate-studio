@@ -3,6 +3,7 @@ import { WhopClient, WhopEnvironment, WhopError } from "@whop/sdk";
 import { env } from "@/server/env";
 import type { SubscriptionStatus } from "@/server/generated/prisma/client";
 import type { BillingApi } from "./account";
+import type { ManageApi } from "./manage";
 import { catalogOffers, variantEnvKey, type CatalogApi, type CatalogOffer } from "./catalog";
 import type { SyncApi } from "./sync";
 
@@ -52,8 +53,6 @@ export function whopBillingApi(config = whopConfig()): BillingApi {
     accountId: config.accountId,
     environment: config.environment,
     createCheckout: (body) => client.checkoutConfigurations.create(body),
-    manageUrl: async (membershipId) =>
-      (await client.memberships.retrieve({ id: membershipId })).manage_url,
     async memberIdsByEmail(email) {
       const wanted = email.toLowerCase();
       const ids: string[] = [];
@@ -115,6 +114,55 @@ export function whopSyncApi(config = whopConfig()): SyncApi {
           fingerprints.push(method.card.fingerprint);
       }
       return fingerprints;
+    },
+  };
+}
+
+export function whopManageApi(config = whopConfig()): ManageApi {
+  const client = whopClient(config);
+  return {
+    ...whopSyncApi(config),
+    accountId: config.accountId,
+    environment: config.environment,
+    async setCancelAtPeriodEnd(id, cancel) {
+      if (cancel) await client.memberships.cancel({ id, cancel_at_period_end: true });
+      else await client.memberships.update({ id, cancel_at_period_end: false });
+    },
+    async listMemberPayments(memberId) {
+      const payments = [];
+      for await (const payment of await client.payments.list({
+        account_id: config.accountId,
+        member_id: memberId,
+      })) {
+        payments.push(payment);
+      }
+      return payments;
+    },
+    retrieveReceipt: (id) => client.payments.retrieve({ id }),
+    receiptPdfUrl: async (id) => (await client.payments.generatePdf({ id })).url,
+    async retryPayment(id) {
+      await client.payments.retry({ id });
+    },
+    async listCards(memberId) {
+      const cards = [];
+      for await (const method of await client.paymentMethods.list({ member_id: memberId })) {
+        if ("card" in method) cards.push(method);
+      }
+      return cards;
+    },
+    createCardSetup: (body) => client.checkoutConfigurations.create(body),
+    retrieveSetupIntent: (id) => client.setupIntents.retrieve({ id }),
+    async recentSetupIntents(accountId) {
+      const page = await client.setupIntents.list({
+        account_id: accountId,
+        order: "created_at",
+        direction: "desc",
+        first: 20,
+      });
+      return page.data;
+    },
+    async setMembershipCard(id, paymentMethodId) {
+      await client.memberships.update({ id, payment_method_id: paymentMethodId });
     },
   };
 }

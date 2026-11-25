@@ -1,13 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
 import { createUser, resetDatabase } from "@/test/db";
-import {
-  getBillingAccount,
-  manageBillingUrl,
-  mustChoosePlan,
-  startCheckout,
-  type BillingApi,
-} from "./account";
+import { getBillingAccount, mustChoosePlan, startCheckout, type BillingApi } from "./account";
 
 const overrides = vi.hoisted((): Record<string, unknown> => ({
   BILLING_ENABLED: true,
@@ -29,10 +23,7 @@ vi.mock("@/server/env", async (importOriginal) => {
 const START = new Date("2026-11-02T10:15:00Z");
 const PRO_YEAR = { planId: "PRO", interval: "YEAR" } as const;
 
-function fakeApi(
-  manageUrl: string | null = "https://whop.com/billing/manage/mber_1/",
-  members: Record<string, string[]> = {},
-) {
+function fakeApi(members: Record<string, string[]> = {}) {
   const checkouts: Parameters<BillingApi["createCheckout"]>[0][] = [];
   const api: BillingApi = {
     accountId: "biz_test",
@@ -41,7 +32,6 @@ function fakeApi(
       checkouts.push(body);
       return { id: "ch_1" };
     },
-    manageUrl: vi.fn(async () => manageUrl),
     memberIdsByEmail: vi.fn(async (email: string) => members[email] ?? []),
   };
   return { api, checkouts };
@@ -127,7 +117,7 @@ describe("startCheckout", () => {
       },
     });
     const user = await createUser({ email: "buyer@example.com" });
-    const { api, checkouts } = fakeApi(null, { "buyer@example.com": ["mber_1"] });
+    const { api, checkouts } = fakeApi({ "buyer@example.com": ["mber_1"] });
 
     const checkout = await startCheckout(user.id, PRO_YEAR, api);
 
@@ -233,26 +223,5 @@ describe("mustChoosePlan", () => {
     overrides.BILLING_ENABLED = false;
     const user = await createUser();
     expect(await mustChoosePlan(user.id)).toBe(false);
-  });
-});
-
-describe("manageBillingUrl", () => {
-  it("returns the Whop billing portal of the user's membership", async () => {
-    const user = await createUser();
-    await subscribe(user.id, "ACTIVE");
-    const { api } = fakeApi();
-
-    expect(await manageBillingUrl(user.id, api)).toBe("https://whop.com/billing/manage/mber_1/");
-    expect(api.manageUrl).toHaveBeenCalledWith(`mem_${user.id}`);
-  });
-
-  it("fails without a subscription or a portal link", async () => {
-    const user = await createUser();
-    await expect(manageBillingUrl(user.id, fakeApi().api)).rejects.toMatchObject({ status: 404 });
-
-    await subscribe(user.id, "ACTIVE");
-    await expect(manageBillingUrl(user.id, fakeApi(null).api)).rejects.toMatchObject({
-      status: 422,
-    });
   });
 });
