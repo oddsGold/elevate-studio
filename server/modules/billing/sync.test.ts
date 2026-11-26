@@ -403,7 +403,11 @@ describe("syncWhopMembership", () => {
 });
 
 describe("one free trial per buyer", () => {
-  async function claimedBy(data: { whopMemberId?: string; cardFingerprint?: string }) {
+  async function claimedBy(data: {
+    whopMemberId?: string;
+    cardFingerprint?: string;
+    deniedAt?: Date;
+  }) {
     const other = await createUser();
     await prisma.trialClaim.create({
       data: { userId: other.id, provider: "WHOP", providerSubscriptionId: "mem_other", ...data },
@@ -497,6 +501,65 @@ describe("one free trial per buyer", () => {
       reason: "trial refused",
     });
     expect(api.cancelMembership).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not count a trial that was refused on another account", async () => {
+    await claimedBy({ cardFingerprint: "fp_card", deniedAt: NOW });
+    const user = await createUser();
+    const { api } = fakeApi(
+      [membership({ member_id: "mber_new", metadata: { elevate_user_id: user.id } })],
+      [],
+      { mem_a: ["fp_card"] },
+    );
+
+    expect(await syncWhopMembership("mem_a", api, NOW)).toMatchObject({ outcome: "synced" });
+    expect(api.cancelMembership).not.toHaveBeenCalled();
+  });
+
+  it("lets a trial switch plans with a card another account used for its trial", async () => {
+    const user = await createUser();
+    const meta = { elevate_user_id: user.id };
+    const trialEnd = new Date(START.getTime() + 7 * DAY);
+    const { api } = fakeApi(
+      [
+        membership({ metadata: meta }),
+        membership({
+          id: "mem_b",
+          variant_id: "plan_plus_m",
+          metadata: meta,
+          current_period_start: NOW.toISOString(),
+          current_period_end: new Date(NOW.getTime() + 7 * DAY).toISOString(),
+        }),
+      ],
+      [
+        payment({
+          id: "pay_b",
+          membership_id: "mem_b",
+          metadata: { elevate_user_id: user.id, elevate_purpose: "plan_change" },
+        }),
+      ],
+      { mem_a: ["fp_card"], mem_b: ["fp_card"] },
+    );
+    await syncWhopMembership("mem_a", api, NOW);
+    await claimedBy({ cardFingerprint: "fp_card" });
+
+    const result = await syncWhopMembership("mem_b", api, NOW);
+
+    expect(result).toMatchObject({ outcome: "synced", userId: user.id });
+    expect(
+      await prisma.subscription.findUniqueOrThrow({ where: { userId: user.id } }),
+    ).toMatchObject({
+      providerSubscriptionId: "mem_b",
+      planId: "PLUS",
+      status: "TRIALING",
+      trialEnd,
+    });
+    expect(api.cancelMembership).toHaveBeenCalledWith("mem_a");
+    expect(api.cancelMembership).not.toHaveBeenCalledWith("mem_b");
+    expect(api.setMembershipPeriodEnd).toHaveBeenCalledWith("mem_b", trialEnd);
+    expect(
+      (await prisma.trialClaim.findUniqueOrThrow({ where: { userId: user.id } })).deniedAt,
+    ).toBeNull();
   });
 
   it("does not check paid plans or a trial it already accepted", async () => {

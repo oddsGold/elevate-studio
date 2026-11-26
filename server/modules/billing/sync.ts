@@ -138,7 +138,7 @@ async function trialUsedElsewhere(
   ];
   if (!matches.length) return false;
   const claim = await prisma.trialClaim.findFirst({
-    where: { userId: { not: userId }, OR: matches },
+    where: { userId: { not: userId }, deniedAt: null, OR: matches },
     select: { userId: true },
   });
   return Boolean(claim);
@@ -197,8 +197,9 @@ export async function syncWhopMembership(
     return { outcome: "ignored", reason: "trial refused" };
   }
 
+  const changing = await isPlanChange(userId, membership, api);
   const fingerprints = offer.trial ? await api.cardFingerprints(membership) : [];
-  if (offer.trial && (await trialUsedElsewhere(userId, membership, fingerprints))) {
+  if (offer.trial && !changing && (await trialUsedElsewhere(userId, membership, fingerprints))) {
     await prisma.trialClaim.upsert({
       where: { userId },
       create: {
@@ -215,7 +216,6 @@ export async function syncWhopMembership(
     return { outcome: "trial refused", userId, membershipId: membership.id };
   }
 
-  const changing = await isPlanChange(userId, membership, api);
   let replaced = null as Subscription | null;
 
   const result = await prisma.$transaction(async (tx): Promise<SyncResult> => {
