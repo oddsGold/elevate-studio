@@ -99,6 +99,9 @@ export function whopSyncApi(config = whopConfig()): SyncApi {
     async refundPayment(id) {
       await client.payments.refund({ id });
     },
+    async setMembershipPeriodEnd(id, periodEnd) {
+      await client.memberships.update({ id, current_period_end: periodEnd.toISOString() });
+    },
     async cardFingerprints(membership) {
       if (!membership.member_id) return [];
       const used = new Set<string>();
@@ -164,6 +167,8 @@ export function whopManageApi(config = whopConfig()): ManageApi {
     async setMembershipCard(id, paymentMethodId) {
       await client.memberships.update({ id, payment_method_id: paymentMethodId });
     },
+    chargeSavedCard: (body) => client.payments.create(body),
+    paymentStatus: async (id) => await client.payments.retrieveStatus({ payment_id: id }),
   };
 }
 

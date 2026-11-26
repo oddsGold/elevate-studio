@@ -18,6 +18,7 @@
   --danger-text: #fca397;
   --clip: #1b262b;
   --clip-accent: #a8c4cc;
+  --scrim: #000000a3;
 }
 
 @theme inline {
@@ -37,6 +38,7 @@
   --color-danger-text: var(--danger-text);
   --color-clip: var(--clip);
   --color-clip-accent: var(--clip-accent);
+  --color-scrim: var(--scrim);
 
   --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 

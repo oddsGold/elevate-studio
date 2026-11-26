@@ -19,6 +19,11 @@ import {
 } from "@/shared/components/shared/billing-actions";
 import { LocalTime } from "@/shared/components/shared/local-time";
 import {
+  CancelPlanChangeButton,
+  PayDueChangeButton,
+  PlanChangePending,
+} from "@/shared/components/shared/plan-change-actions";
+import {
   BILLING,
   PLAN_IDS,
   PLANS,
@@ -107,19 +112,72 @@ function PaymentHistory({ payments }: { payments: BillingPayment[] | null }) {
   );
 }
 
+const CHANGE_NOTICES: Record<string, string> = {
+  saved: "Your plan is changed.",
+};
+
 const CARD_NOTICES: Record<string, string> = {
   saved: "Your new card is saved. Your next payments use it.",
   retried: "Your new card is saved, and we retried your last payment on it.",
 };
 
-function planOf(subscription: Subscription) {
-  if (!(PLAN_IDS as readonly string[]).includes(subscription.planId)) return null;
-  const plan = PLANS[subscription.planId as PlanId];
-  const yearly = subscription.interval === "YEAR";
+function offerOf(planId: string | null, interval: Subscription["interval"] | null) {
+  if (!planId || !interval || !(PLAN_IDS as readonly string[]).includes(planId)) return null;
+  const plan = PLANS[planId as PlanId];
+  const yearly = interval === "YEAR";
   return {
+    name: plan.name,
     title: `${plan.name} · ${yearly ? "Yearly" : "Monthly"}`,
     price: `${formatUsd(yearly ? yearlyPriceMicroUsd(plan) : plan.monthlyPriceMicroUsd)} per ${yearly ? "year" : "month"}`,
   };
+}
+
+function planOf(subscription: Subscription) {
+  return offerOf(subscription.planId, subscription.interval);
+}
+
+function retriesUntil(since: Date) {
+  return at(new Date(since.getTime() + BILLING.paymentRetryDays * DAY_MS));
+}
+
+function PlanChangeStatus({ subscription }: { subscription: Subscription }) {
+  const plan = planOf(subscription);
+  const next = offerOf(subscription.pendingPlanId, subscription.pendingInterval);
+  const from = subscription.pendingFrom ?? subscription.currentPeriodEnd;
+  const started = from <= new Date();
+
+  if (subscription.status === "PAST_DUE") {
+    return (
+      <>
+        <p role="alert" className="text-danger-text text-sm">
+          The payment for {next?.title} didn&apos;t go through.
+          {subscription.pastDueSince && (
+            <> We retry it every day until {retriesUntil(subscription.pastDueSince)}.</>
+          )}{" "}
+          Pay now or change your card. New projects and uploads are paused until the payment goes
+          through.
+        </p>
+        <PayDueChangeButton />
+      </>
+    );
+  }
+
+  if (started) {
+    return (
+      <p className="text-muted text-sm">
+        Switching to {next?.title} ({next?.price}). We&apos;re charging your card now.
+      </p>
+    );
+  }
+
+  return (
+    <>
+      <p className="text-muted text-sm">
+        {plan?.title} until {at(from)}, then {next?.title} for {next?.price}.
+      </p>
+      <CancelPlanChangeButton keepTitle={plan?.name ?? subscription.planId} />
+    </>
+  );
 }
 
 function SubscriptionStatus({
@@ -131,6 +189,7 @@ function SubscriptionStatus({
 }) {
   const plan = planOf(subscription);
   const ended = subscription.status === "CANCELED" || subscription.status === "EXPIRED";
+  const changeStarted = Boolean(subscription.pendingFrom && subscription.pendingFrom <= new Date());
 
   return (
     <section className="flex flex-col gap-3">
@@ -145,7 +204,9 @@ function SubscriptionStatus({
         </p>
       )}
 
-      {subscription.status === "ACTIVE" && (
+      {subscription.pendingPlanId && <PlanChangeStatus subscription={subscription} />}
+
+      {subscription.status === "ACTIVE" && !subscription.pendingPlanId && (
         <p className="text-muted text-sm">
           {subscription.cancelAtPeriodEnd ? (
             <>Canceled. Access until {at(subscription.currentPeriodEnd)}.</>
@@ -157,18 +218,11 @@ function SubscriptionStatus({
         </p>
       )}
 
-      {subscription.status === "PAST_DUE" && (
+      {subscription.status === "PAST_DUE" && !subscription.pendingPlanId && (
         <p role="alert" className="text-danger-text text-sm">
           Your last payment failed.
           {subscription.pastDueSince && (
-            <>
-              {" "}
-              Whop retries it until{" "}
-              {at(
-                new Date(subscription.pastDueSince.getTime() + BILLING.paymentRetryDays * DAY_MS),
-              )}
-              .
-            </>
+            <> Whop retries it until {retriesUntil(subscription.pastDueSince)}.</>
           )}{" "}
           Change your card to pay now. New projects and uploads are paused until the payment goes
           through.
@@ -197,10 +251,17 @@ function SubscriptionStatus({
               Change card
             </Link>
           </p>
-          {subscription.cancelAtPeriodEnd ? (
+          {subscription.status !== "PAST_DUE" && !changeStarted && (
+            <Link href="/pricing" className={LINK}>
+              Change plan
+            </Link>
+          )}
+          {subscription.cancelAtPeriodEnd && !subscription.pendingPlanId ? (
             <ResumeSubscriptionButton />
           ) : (
-            <CancelSubscriptionButton trial={subscription.status === "TRIALING"} />
+            !changeStarted && (
+              <CancelSubscriptionButton trial={subscription.status === "TRIALING"} />
+            )
           )}
         </>
       )}
@@ -215,7 +276,7 @@ function SubscriptionStatus({
 
 export default async function BillingPage({ searchParams }: PageProps<"/billing">) {
   const viewer = await requireUser();
-  const [{ grant }, account, { checkout, status, card: cardResult }] = await Promise.all([
+  const [{ grant }, account, { checkout, status, card: cardResult, change }] = await Promise.all([
     billingOwnerOf(viewer.userId),
     getBillingAccount(viewer.userId),
     searchParams,
@@ -247,6 +308,17 @@ export default async function BillingPage({ searchParams }: PageProps<"/billing"
         CARD_NOTICES[cardResult] && (
           <p role="status" className="text-muted">
             {CARD_NOTICES[cardResult]}
+          </p>
+        )
+      )}
+
+      {change === "done" ? (
+        <PlanChangePending />
+      ) : (
+        typeof change === "string" &&
+        CHANGE_NOTICES[change] && (
+          <p role="status" className="text-muted">
+            {CHANGE_NOTICES[change]}
           </p>
         )
       )}

@@ -1,12 +1,28 @@
 "use server";
 
+import { badRequest } from "@/server/http/errors";
 import {
   cancelSubscription,
   finishCardChange,
   receiptUrl,
   resumeSubscription,
 } from "@/server/modules/billing/manage";
+import {
+  cancelPlanChange,
+  changePlanNow,
+  finishPlanChange,
+  payDueChange,
+  schedulePlanChange,
+  type PlanOffer,
+} from "@/server/modules/billing/plan-change";
+import { PLAN_IDS } from "@/shared/constants/plans";
 import { runAction } from "./run";
+
+function offerOf(planId: string, interval: string): PlanOffer {
+  if (!(PLAN_IDS as readonly string[]).includes(planId)) throw badRequest("Unknown plan");
+  if (interval !== "MONTH" && interval !== "YEAR") throw badRequest("Unknown billing period");
+  return { planId: planId as PlanOffer["planId"], interval };
+}
 
 export async function cancelSubscriptionAction() {
   return runAction((userId) => cancelSubscription(userId));
@@ -22,4 +38,24 @@ export async function receiptUrlAction(paymentId: string) {
 
 export async function finishCardChangeAction(setupIntentId: string | null) {
   return runAction((userId) => finishCardChange(userId, setupIntentId));
+}
+
+export async function changePlanNowAction(planId: string, interval: string) {
+  return runAction((userId) => changePlanNow(userId, offerOf(planId, interval)));
+}
+
+export async function schedulePlanChangeAction(planId: string, interval: string) {
+  return runAction((userId) => schedulePlanChange(userId, offerOf(planId, interval)));
+}
+
+export async function cancelPlanChangeAction() {
+  return runAction((userId) => cancelPlanChange(userId));
+}
+
+export async function payDueChangeAction() {
+  return runAction((userId) => payDueChange(userId));
+}
+
+export async function finishPlanChangeAction() {
+  return runAction((userId) => finishPlanChange(userId));
 }

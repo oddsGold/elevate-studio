@@ -69,6 +69,7 @@ function fakeApi(
       payments.filter((p) => p.membership_id === id),
     ),
     refundPayment: vi.fn(async () => {}),
+    setMembershipPeriodEnd: vi.fn(async () => {}),
   } satisfies SyncApi;
   return { api, set: (m: WhopMembership) => byId.set(m.id, m) };
 }
@@ -79,6 +80,7 @@ function payment(overrides: Partial<WhopPayment> = {}): WhopPayment {
     status: "paid",
     membership_id: "mem_a",
     payment_method_id: "payt_1",
+    metadata: null,
     refundable: true,
     total: { amount: "0.00" },
     ...overrides,
@@ -301,6 +303,33 @@ describe("syncWhopMembership", () => {
     expect(
       await prisma.subscription.findUniqueOrThrow({ where: { userId: user.id } }),
     ).toMatchObject({ providerSubscriptionId: "mem_a", planId: "PRO" });
+  });
+
+  it("treats a plan change marked for another account as a second subscription", async () => {
+    const user = await createUser();
+    const other = await createUser();
+    const meta = { elevate_user_id: user.id };
+    const { api } = fakeApi(
+      [
+        membership({ metadata: meta }),
+        membership({ id: "mem_b", status: "active", variant_id: "plan_plus_m", metadata: meta }),
+      ],
+      [
+        payment({
+          id: "pay_b1",
+          membership_id: "mem_b",
+          total: { amount: "62.50" },
+          metadata: { elevate_user_id: other.id, elevate_purpose: "plan_change" },
+        }),
+      ],
+    );
+    await syncWhopMembership("mem_a", api, NOW);
+
+    const result = await syncWhopMembership("mem_b", api, NOW);
+
+    expect(result).toEqual({ outcome: "duplicate", userId: user.id, membershipId: "mem_b" });
+    expect(api.refundPayment).toHaveBeenCalledWith("pay_b1");
+    expect(api.cancelMembership).not.toHaveBeenCalledWith("mem_a");
   });
 
   it("ignores the end of a second subscription while the first is open", async () => {

@@ -295,7 +295,8 @@ Vercel Cron щохвилини → GET /api/cron/processing (прибираль�
 - Таймаут Worker (`JOB_TIMEOUT_SECONDS` у `wrangler.jsonc`, 1800) лишається окремою межею для мініатюр і хвилі; від прибиральника він більше не залежить.
 
 **Сигнал «я живий»** — `POST /api/internal/jobs/heartbeat { "jobIds": ["…"] }` (1–10, підпис як у `complete`), контейнер шле щохвилини, поки робить задачі. Оновлює `heartbeatAt` лише задачам `RUNNING`; відповідь `{ updated }`. Код — `server/modules/processing/heartbeat.ts`.
-- Локально Vercel Cron не працює; прохід запускається вручну: `curl -H "authorization: Bearer $CRON_SECRET" localhost:3000/api/cron/processing` (так само `…/api/cron/usage`).
+- Локально Vercel Cron не працює; прохід запускається вручну: `curl -H "authorization: Bearer $CRON_SECRET" localhost:3000/api/cron/processing` (так само `…/api/cron/usage` і `…/api/cron/billing`).
+- Ще два Vercel Cron з тим самим захистом: `GET /api/cron/usage` щогодини (прострочені резерви usage) і `GET /api/cron/billing` щогодини о :30 (списання запланованих змін тарифу «з наступного періоду» і їхні повтори, `server/modules/billing/plan-change.ts`, `database.md` §8).
 
 **Завершення задачі** — `POST /api/internal/jobs/:id/complete`, викликає контейнер:
 
