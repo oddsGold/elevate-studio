@@ -76,9 +76,15 @@ export default async function PricingPage({ searchParams }: PageProps<"/pricing"
           Choose how much you edit each week
         </h1>
         <p className="text-muted text-lg text-pretty">
-          {trialAvailable
-            ? `Every plan starts with ${BILLING.trialDays} free days. You add a card today and pay nothing until the trial ends.`
-            : "Your free trial has been used, so the plan starts right away."}
+          {subscription?.status === "TRIALING"
+            ? "You're on the free trial. Switch plans at any time: the trial keeps its end date and you pay nothing until it ends."
+            : subscription?.status === "PAST_DUE"
+              ? "Your last payment didn't go through. Pay it in Billing to switch plans."
+              : subscription
+                ? "Switch plans right away, or from the end of your current period."
+                : trialAvailable
+                  ? `Every plan starts with ${BILLING.trialDays} free days. You add a card today and pay nothing until the trial ends.`
+                  : "Your free trial has been used, so the plan starts right away."}
         </p>
       </header>
 
