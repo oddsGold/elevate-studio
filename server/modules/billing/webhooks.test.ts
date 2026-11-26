@@ -44,6 +44,7 @@ function fakeApi() {
       status: "paid",
       membership_id: "mem_from_payment",
       payment_method_id: null,
+      metadata: null,
       refundable: false,
       total: null,
     })),
@@ -51,6 +52,7 @@ function fakeApi() {
     listMembershipPayments: vi.fn(async () => []),
     refundPayment: vi.fn(async () => {}),
     cardFingerprints: vi.fn(async () => []),
+    setMembershipPeriodEnd: vi.fn(async () => {}),
   } satisfies SyncApi;
 }
 

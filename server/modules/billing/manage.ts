@@ -4,6 +4,7 @@ import { env } from "@/server/env";
 import type { Subscription, SubscriptionStatus } from "@/server/generated/prisma/client";
 import { notFound, unprocessable } from "@/server/http/errors";
 import { billingAvailable } from "./account";
+import { chargeDueChange, clearPlanChange } from "./plan-change";
 import { syncWhopMembership, type SyncApi } from "./sync";
 import { whopManageApi } from "./whop";
 
@@ -49,6 +50,13 @@ export type WhopSetupIntent = {
   metadata: Record<string, unknown> | null;
 };
 
+export type WhopPaymentStatus = {
+  id: string;
+  status: string;
+  next_action: { type: string; data?: unknown } | null;
+  last_payment_error: { message: string | null } | null;
+};
+
 export type ManageApi = SyncApi & {
   accountId: string;
   environment: "sandbox" | "production";
@@ -68,6 +76,16 @@ export type ManageApi = SyncApi & {
   retrieveSetupIntent(id: string): Promise<WhopSetupIntent>;
   recentSetupIntents(accountId: string): Promise<WhopSetupIntent[]>;
   setMembershipCard(membershipId: string, paymentMethodId: string): Promise<void>;
+  chargeSavedCard(body: {
+    account_id: string;
+    member_id: string;
+    payment_method_id: string;
+    variant_id: string;
+    metadata: Record<string, string>;
+    off_session: boolean;
+    return_url?: string;
+  }): Promise<{ id: string }>;
+  paymentStatus(paymentId: string): Promise<WhopPaymentStatus>;
 };
 
 function manageApi() {
@@ -89,8 +107,18 @@ function openSubscription(subscription: Subscription | null) {
   return subscription;
 }
 
+function changeStarted(subscription: Subscription, now = new Date()) {
+  return Boolean(subscription.pendingFrom && subscription.pendingFrom <= now);
+}
+
 export async function cancelSubscription(userId: string, api: ManageApi = manageApi()) {
   const subscription = openSubscription((await billingUser(userId)).subscription);
+  if (subscription.pendingPlanId) {
+    if (changeStarted(subscription)) {
+      throw unprocessable("Your current plan has already ended", { code: "CHANGE_STARTED" });
+    }
+    await clearPlanChange(subscription.id);
+  }
   if (subscription.cancelAtPeriodEnd) return;
   await api.setCancelAtPeriodEnd(subscription.providerSubscriptionId, true);
   await syncWhopMembership(subscription.providerSubscriptionId, api);
@@ -99,6 +127,12 @@ export async function cancelSubscription(userId: string, api: ManageApi = manage
 export async function resumeSubscription(userId: string, api: ManageApi = manageApi()) {
   const subscription = openSubscription((await billingUser(userId)).subscription);
   if (!subscription.cancelAtPeriodEnd) return;
+  if (subscription.pendingPlanId) {
+    if (changeStarted(subscription)) {
+      throw unprocessable("Your current plan has already ended", { code: "CHANGE_STARTED" });
+    }
+    await clearPlanChange(subscription.id);
+  }
   await api.setCancelAtPeriodEnd(subscription.providerSubscriptionId, false);
   await syncWhopMembership(subscription.providerSubscriptionId, api);
 }
@@ -287,11 +321,17 @@ export async function finishCardChange(
   }
 
   const paymentMethodId = intent.payment_method_id;
-  await api.setMembershipCard(subscription.providerSubscriptionId, paymentMethodId);
+  const changeDue = Boolean(subscription.pendingPlanId) && changeStarted(subscription, now);
+  if (!changeDue) await api.setMembershipCard(subscription.providerSubscriptionId, paymentMethodId);
   await prisma.user.update({
     where: { id: userId },
     data: { whopPaymentMethodId: paymentMethodId },
   });
+
+  if (changeDue) {
+    const outcome = await chargeDueChange(subscription, api, now, { force: true });
+    return { status: "saved", retried: outcome !== "not due" };
+  }
 
   let retried = false;
   if (subscription.status === "PAST_DUE") {

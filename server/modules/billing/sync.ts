@@ -28,6 +28,7 @@ export type WhopPayment = {
   status: string | null;
   membership_id: string | null;
   payment_method_id: string | null;
+  metadata: Record<string, unknown> | null;
   refundable: boolean;
   total: { amount: string } | null;
 };
@@ -39,6 +40,7 @@ export type SyncApi = {
   listMembershipPayments(id: string): Promise<WhopPayment[]>;
   refundPayment(id: string): Promise<void>;
   cardFingerprints(membership: WhopMembership): Promise<string[]>;
+  setMembershipPeriodEnd(id: string, periodEnd: Date): Promise<void>;
 };
 
 export type SyncResult =
@@ -48,6 +50,16 @@ export type SyncResult =
   | { outcome: "ignored"; reason: string };
 
 const WHOP_OPEN_STATUSES = ["trialing", "active", "past_due", "unresolved", "canceling"];
+
+export const PLAN_CHANGE = "plan_change";
+
+const NO_PENDING_CHANGE = {
+  pendingPlanId: null,
+  pendingInterval: null,
+  pendingFrom: null,
+  pendingPaymentId: null,
+  pendingAttemptAt: null,
+};
 
 const toDate = (value: string | null | undefined) => (value ? new Date(value) : null);
 
@@ -91,6 +103,21 @@ async function rememberWhopIds(tx: Tx, userId: string, membership: WhopMembershi
     data.whopUserId = membership.user_id;
   }
   if (data.whopMemberId || data.whopUserId) await tx.user.update({ where: { id: userId }, data });
+}
+
+async function isPlanChange(userId: string, membership: WhopMembership, api: SyncApi) {
+  if (!WHOP_OPEN_STATUSES.includes(membership.status)) return false;
+  const current = await prisma.subscription.findUnique({
+    where: { userId },
+    select: { providerSubscriptionId: true },
+  });
+  if (!current || current.providerSubscriptionId === membership.id) return false;
+  const payments = await api.listMembershipPayments(membership.id);
+  return payments.some(
+    (payment) =>
+      payment.metadata?.elevate_purpose === PLAN_CHANGE &&
+      payment.metadata?.elevate_user_id === userId,
+  );
 }
 
 async function trialUsedElsewhere(
@@ -188,13 +215,24 @@ export async function syncWhopMembership(
     return { outcome: "trial refused", userId, membershipId: membership.id };
   }
 
+  const changing = await isPlanChange(userId, membership, api);
+  let replaced = null as Subscription | null;
+
   const result = await prisma.$transaction(async (tx): Promise<SyncResult> => {
     await tx.$queryRaw`SELECT "id" FROM "user" WHERE "id" = ${userId} FOR UPDATE`;
     const existing = await tx.subscription.findUnique({ where: { userId } });
-    const status = statusOf(membership, existing);
+    const replacing = changing && existing && existing.providerSubscriptionId !== membership.id;
+    const same = existing?.providerSubscriptionId === membership.id ? existing : null;
+    const changeAhead =
+      Boolean(same?.pendingPlanId) && !WHOP_OPEN_STATUSES.includes(membership.status);
+    const status = changeAhead
+      ? same?.status === "PAST_DUE"
+        ? "PAST_DUE"
+        : "ACTIVE"
+      : statusOf(membership, existing);
     const open = OPEN_STATUSES.includes(status);
 
-    if (existing && existing.providerSubscriptionId !== membership.id) {
+    if (existing && existing.providerSubscriptionId !== membership.id && !replacing) {
       if (OPEN_STATUSES.includes(existing.status)) {
         return open
           ? { outcome: "duplicate", userId, membershipId: membership.id }
@@ -203,10 +241,11 @@ export async function syncWhopMembership(
       if (!open) return { outcome: "ignored", reason: "an older subscription ended" };
     }
 
-    const same = existing?.providerSubscriptionId === membership.id ? existing : null;
+    const trialGoesOn =
+      replacing && status === "TRIALING" && existing.status === "TRIALING" ? existing : null;
     const periodStart =
       toDate(membership.current_period_start) ?? toDate(membership.created_at) ?? now;
-    const periodEnd = toDate(membership.current_period_end) ?? periodStart;
+    const periodEnd = trialGoesOn?.trialEnd ?? toDate(membership.current_period_end) ?? periodStart;
     const endedAt = open ? null : (same?.endedAt ?? toDate(membership.canceled_at) ?? now);
 
     const data = {
@@ -219,7 +258,9 @@ export async function syncWhopMembership(
       currentPeriodEnd: periodEnd,
       cancelAtPeriodEnd: membership.cancel_at_period_end || membership.status === "canceling",
       trialStart:
-        status === "TRIALING" ? (same?.trialStart ?? periodStart) : (same?.trialStart ?? null),
+        status === "TRIALING"
+          ? (same?.trialStart ?? trialGoesOn?.trialStart ?? periodStart)
+          : (same?.trialStart ?? null),
       trialEnd: status === "TRIALING" ? periodEnd : (same?.trialEnd ?? null),
       pastDueSince: status === "PAST_DUE" ? (same?.pastDueSince ?? now) : null,
       endedAt,
@@ -231,15 +272,12 @@ export async function syncWhopMembership(
           where: { userId },
           data: same
             ? data
-            : {
-                ...data,
-                weekAnchorAt: periodStart,
-                pendingPlanId: null,
-                pendingInterval: null,
-                pendingFrom: null,
-              },
+            : replacing
+              ? { ...data, ...NO_PENDING_CHANGE }
+              : { ...data, weekAnchorAt: periodStart, ...NO_PENDING_CHANGE },
         })
       : await tx.subscription.create({ data: { ...data, userId, weekAnchorAt: periodStart } });
+    if (replacing) replaced = existing;
 
     if (offer.trial) await claimTrial(tx, userId, membership, fingerprints);
     await rememberWhopIds(tx, userId, membership);
@@ -248,7 +286,17 @@ export async function syncWhopMembership(
   });
 
   if (result.outcome === "duplicate") await undoDuplicate(membership.id, api);
+  if (replaced) await finishReplacement(replaced, membership, api);
   return result;
+}
+
+async function finishReplacement(old: Subscription, membership: WhopMembership, api: SyncApi) {
+  await api.cancelMembership(old.providerSubscriptionId);
+  const trialEnd = old.status === "TRIALING" ? old.trialEnd : null;
+  const periodEnd = toDate(membership.current_period_end);
+  if (membership.status === "trialing" && trialEnd && periodEnd?.getTime() !== trialEnd.getTime()) {
+    await api.setMembershipPeriodEnd(membership.id, trialEnd);
+  }
 }
 
 async function undoDuplicate(membershipId: string, api: SyncApi) {

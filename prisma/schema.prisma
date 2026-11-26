@@ -139,6 +139,8 @@ model Subscription {
   pendingPlanId          String?
   pendingInterval        BillingInterval?
   pendingFrom            DateTime?
+  pendingPaymentId       String?
+  pendingAttemptAt       DateTime?
   createdAt              DateTime           @default(now())
   updatedAt              DateTime           @updatedAt
 

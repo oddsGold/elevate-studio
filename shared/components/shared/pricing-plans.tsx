@@ -12,15 +12,37 @@ import {
 } from "@/shared/constants/plans";
 import { checkoutUrl } from "@/shared/lib/checkout-url";
 import { formatStorage, formatUsd } from "@/shared/lib/format";
+import { LocalTime } from "./local-time";
+import { PlanChangeButton } from "./plan-change-actions";
 
 type Interval = "MONTH" | "YEAR";
+
+export type CurrentSubscription = {
+  planId: string;
+  interval: Interval;
+  title: string;
+  trial: boolean;
+  trialEnd: string | null;
+  periodEnd: string;
+  canChange: boolean;
+  pending: { planId: string; interval: Interval; from: string } | null;
+};
 
 type Props = {
   available: boolean;
   signedIn: boolean;
   trialAvailable: boolean;
-  current: { planId: string; interval: Interval } | null;
+  current: CurrentSubscription | null;
 };
+
+function offerTitle(planId: PlanId, interval: Interval) {
+  return `${PLANS[planId].name} · ${interval === "YEAR" ? "Yearly" : "Monthly"}`;
+}
+
+function offerAmount(planId: PlanId, interval: Interval) {
+  const plan = PLANS[planId];
+  return formatUsd(interval === "YEAR" ? yearlyPriceMicroUsd(plan) : plan.monthlyPriceMicroUsd);
+}
 
 const BUTTON =
   "bg-brand hover:bg-brand-hover font-strong text-ui-lg rounded-ui flex h-9 w-full items-center justify-center px-4 whitespace-nowrap text-white disabled:opacity-60 sm:w-44";
@@ -114,14 +136,52 @@ export function PricingPlans({ available, signedIn, trialAvailable, current }: P
       );
     }
     if (current) {
-      return current.planId === planId && current.interval === interval ? (
-        <button type="button" disabled className={QUIET_BUTTON}>
-          Current plan
-        </button>
-      ) : (
-        <Link href="/billing" className={QUIET_BUTTON}>
-          Manage in Billing
-        </Link>
+      if (current.planId === planId && current.interval === interval) {
+        return (
+          <button type="button" disabled className={QUIET_BUTTON}>
+            Current plan
+          </button>
+        );
+      }
+      if (current.pending?.planId === planId && current.pending.interval === interval) {
+        if (!current.canChange) {
+          return (
+            <Link href="/billing" className={QUIET_BUTTON}>
+              Pay in Billing
+            </Link>
+          );
+        }
+        return (
+          <button type="button" disabled className={QUIET_BUTTON}>
+            Starts&nbsp;
+            <LocalTime iso={current.pending.from} />
+          </button>
+        );
+      }
+      if (!current.canChange) {
+        return (
+          <Link href="/billing" className={QUIET_BUTTON}>
+            Manage in Billing
+          </Link>
+        );
+      }
+      const label =
+        current.planId === planId
+          ? `Switch to ${interval === "YEAR" ? "yearly" : "monthly"}`
+          : `Switch to ${PLANS[planId].name}`;
+      return (
+        <PlanChangeButton
+          offer={{
+            planId,
+            interval,
+            title: offerTitle(planId, interval),
+            price: `${offerAmount(planId, interval)} per ${interval === "YEAR" ? "year" : "month"}`,
+            amount: offerAmount(planId, interval),
+          }}
+          current={current}
+          label={label}
+          className={QUIET_BUTTON}
+        />
       );
     }
     return (

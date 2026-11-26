@@ -1,8 +1,9 @@
 import type { Metadata } from "next";
 import { billingAvailable, getBillingAccount } from "@/server/modules/billing/account";
 import { getSession } from "@/server/session";
-import { PricingPlans } from "@/shared/components/shared/pricing-plans";
-import { BILLING } from "@/shared/constants/plans";
+import type { Subscription } from "@/server/generated/prisma/client";
+import { PricingPlans, type CurrentSubscription } from "@/shared/components/shared/pricing-plans";
+import { BILLING, PLAN_IDS, PLANS, type PlanId } from "@/shared/constants/plans";
 
 export const metadata: Metadata = { title: "Pricing" };
 
@@ -15,7 +16,12 @@ const QUESTIONS = [
   {
     question: "How do I cancel?",
     answer:
-      "Open Billing and choose Manage payment. You keep your plan until the end of the period you paid for. Payments are not refunded.",
+      "Open Billing and choose Cancel subscription. You keep your plan until the end of the period you paid for. Payments are not refunded.",
+  },
+  {
+    question: "Can I change my plan?",
+    answer:
+      "Yes, at any time. Switch right away and pay the full price of the new plan today, with no refund for the rest of the old one. Or switch when your current period ends and pay for the new plan then. During the free trial you switch right away and pay nothing until the trial ends.",
   },
   {
     question: "What if I use up the week?",
@@ -28,6 +34,30 @@ const QUESTIONS = [
       "Whop, our payment provider. Your card details go to Whop, not to us. Tax is worked out at checkout from your address.",
   },
 ];
+
+function currentSubscription(subscription: Subscription): CurrentSubscription {
+  const name = (PLAN_IDS as readonly string[]).includes(subscription.planId)
+    ? PLANS[subscription.planId as PlanId].name
+    : subscription.planId;
+  const changeStarted = Boolean(subscription.pendingFrom && subscription.pendingFrom <= new Date());
+  return {
+    planId: subscription.planId,
+    interval: subscription.interval,
+    title: `${name} · ${subscription.interval === "YEAR" ? "Yearly" : "Monthly"}`,
+    trial: subscription.status === "TRIALING",
+    trialEnd: subscription.trialEnd?.toISOString() ?? null,
+    periodEnd: subscription.currentPeriodEnd.toISOString(),
+    canChange: subscription.status !== "PAST_DUE" && !changeStarted,
+    pending:
+      subscription.pendingPlanId && subscription.pendingInterval && subscription.pendingFrom
+        ? {
+            planId: subscription.pendingPlanId,
+            interval: subscription.pendingInterval,
+            from: subscription.pendingFrom.toISOString(),
+          }
+        : null,
+  };
+}
 
 export default async function PricingPage({ searchParams }: PageProps<"/pricing">) {
   const [viewer, { start }] = await Promise.all([getSession(), searchParams]);
@@ -56,9 +86,7 @@ export default async function PricingPage({ searchParams }: PageProps<"/pricing"
         available={billingAvailable()}
         signedIn={Boolean(account)}
         trialAvailable={trialAvailable}
-        current={
-          subscription ? { planId: subscription.planId, interval: subscription.interval } : null
-        }
+        current={subscription ? currentSubscription(subscription) : null}
       />
 
       <section className="grid gap-10 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">

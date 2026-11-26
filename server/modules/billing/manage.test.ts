@@ -117,6 +117,7 @@ function fakeApi(
     ),
     refundPayment: vi.fn(async () => {}),
     cardFingerprints: vi.fn(async () => []),
+    setMembershipPeriodEnd: vi.fn(async () => {}),
     setCancelAtPeriodEnd: vi.fn(async (_id: string, cancel: boolean) => {
       live = { ...live, cancel_at_period_end: cancel };
     }),
@@ -139,6 +140,13 @@ function fakeApi(
     }),
     recentSetupIntents: vi.fn(async () => intents),
     setMembershipCard: vi.fn(async () => {}),
+    chargeSavedCard: vi.fn(async () => ({ id: "pay_change" })),
+    paymentStatus: vi.fn(async (id: string) => ({
+      id,
+      status: "succeeded",
+      next_action: null,
+      last_payment_error: null,
+    })),
   } satisfies ManageApi;
   return api;
 }
