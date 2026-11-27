@@ -15,6 +15,11 @@ import {
   schedulePlanChange,
   type PlanOffer,
 } from "@/server/modules/billing/plan-change";
+import {
+  activateUsageReset,
+  buyUsageReset,
+  finishUsageReset,
+} from "@/server/modules/billing/usage-reset";
 import { PLAN_IDS } from "@/shared/constants/plans";
 import { runAction } from "./run";
 
@@ -58,4 +63,16 @@ export async function payDueChangeAction() {
 
 export async function finishPlanChangeAction() {
   return runAction((userId) => finishPlanChange(userId));
+}
+
+export async function buyUsageResetAction() {
+  return runAction((userId) => buyUsageReset(userId));
+}
+
+export async function finishUsageResetAction() {
+  return runAction((userId) => finishUsageReset(userId));
+}
+
+export async function activateUsageResetAction(resetId: string) {
+  return runAction((userId) => activateUsageReset(userId, resetId));
 }

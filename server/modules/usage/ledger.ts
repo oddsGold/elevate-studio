@@ -216,6 +216,46 @@ export async function expireStaleHolds(now = new Date()) {
   return { expired, weeks: weeks.length };
 }
 
+export async function applyUsageReset(resetId: string, periodId: string, now = new Date()) {
+  return prisma.$transaction(async (tx) => {
+    await lockPeriod(tx, periodId);
+    await tx.$queryRaw`SELECT "id" FROM "usage_reset" WHERE "id" = ${resetId} FOR UPDATE`;
+    const reset = await tx.usageReset.findUniqueOrThrow({ where: { id: resetId } });
+    if (reset.status !== "PAID" || (reset.expiresAt && reset.expiresAt <= now)) return false;
+
+    const { usedMicroUsd } = await tx.usagePeriod.findUniqueOrThrow({ where: { id: periodId } });
+    const totals = await tx.usageEntry.groupBy({
+      by: ["type", "kind"],
+      where: { periodId, type: { in: ["DEBIT", "ADJUSTMENT"] } },
+      _sum: { amountMicroUsd: true },
+    });
+    const before: Record<string, string> = {};
+    for (const { type, kind, _sum } of totals) {
+      const key = type === "DEBIT" && kind ? kind : "ADJUSTMENT";
+      before[key] = String(BigInt(before[key] ?? 0) + (_sum.amountMicroUsd ?? 0n));
+    }
+    await tx.usagePeriod.update({
+      where: { id: periodId },
+      data: { usedMicroUsd: 0n, lastResetAt: now },
+    });
+    await tx.usageEntry.create({
+      data: {
+        userId: reset.userId,
+        periodId,
+        type: "RESET",
+        amountMicroUsd: -usedMicroUsd,
+        usedAfterMicroUsd: 0n,
+        units: { resetId, paymentId: reset.providerPaymentId, before },
+      },
+    });
+    await tx.usageReset.update({
+      where: { id: resetId },
+      data: { status: "APPLIED", appliedAt: now, periodId },
+    });
+    return true;
+  });
+}
+
 export async function adjustUsage(adjustment: UsageAdjustment, now = new Date()) {
   const { userId, amountMicroUsd, adminId } = adjustment;
   const reason = adjustment.reason.trim();

@@ -4,7 +4,14 @@ import { env } from "@/server/env";
 import type { SubscriptionStatus } from "@/server/generated/prisma/client";
 import type { BillingApi } from "./account";
 import type { ManageApi } from "./manage";
-import { catalogOffers, variantEnvKey, type CatalogApi, type CatalogOffer } from "./catalog";
+import type { PlanId } from "@/shared/constants/plans";
+import {
+  catalogOffers,
+  resetEnvKey,
+  variantEnvKey,
+  type CatalogApi,
+  type CatalogOffer,
+} from "./catalog";
 import type { SyncApi } from "./sync";
 
 export type WhopConfig = {
@@ -190,6 +197,11 @@ export function whopVariantId(offer: CatalogOffer, variants = whopVariants()) {
   )?.variantId;
   if (!id) throw new Error(`${variantEnvKey(offer)} is not set`);
   return id;
+}
+
+export function whopResetVariantId(planId: PlanId, source: Partial<Record<string, unknown>> = env) {
+  const value = source[resetEnvKey(planId)];
+  return typeof value === "string" && value ? value : null;
 }
 
 export function planOfWhopVariant(

@@ -2,11 +2,14 @@ import {
   BILLING,
   PLAN_IDS,
   PLANS,
+  usageResetPriceMicroUsd,
   yearlyPriceMicroUsd,
   type PlanId,
 } from "@/shared/constants/plans";
 
 export const BILLING_INTERVALS = ["MONTH", "YEAR"] as const;
+
+export const USAGE_RESET = "usage_reset";
 
 export type BillingInterval = (typeof BILLING_INTERVALS)[number];
 
@@ -53,6 +56,19 @@ export function catalogVariants(): CatalogVariant[] {
   });
 }
 
+export type CatalogReset = { planId: PlanId; title: string; price: number };
+
+export function catalogResets(): CatalogReset[] {
+  return PLAN_IDS.map((planId) => {
+    const plan = PLANS[planId];
+    return {
+      planId,
+      title: `${plan.name} · Usage reset`,
+      price: usageResetPriceMicroUsd(plan) / USD,
+    };
+  });
+}
+
 type Metadata = Record<string, unknown> | null;
 
 export type CatalogProduct = { id: string; metadata: Metadata };
@@ -82,13 +98,13 @@ export type CatalogApi = {
     account_id: string;
     product_id: string;
     title: string;
-    billing_type: "renewal";
+    billing_type: "renewal" | "one_time";
     release_method: "buy_now";
     currency: "usd";
     initial_price: number;
-    renewal_price: number;
-    billing_period: number;
-    trial_period_days: number;
+    renewal_price?: number;
+    billing_period?: number;
+    trial_period_days?: number;
     unlimited_stock: boolean;
     visibility: string;
     metadata: Record<string, string>;
@@ -101,14 +117,26 @@ export type CatalogVariantResult = CatalogOffer & {
   mismatches: string[];
 };
 
+export type CatalogResetResult = {
+  planId: PlanId;
+  variantId: string;
+  created: boolean;
+  mismatches: string[];
+};
+
 export type CatalogResult = {
   productId: string;
   createdProduct: boolean;
   variants: CatalogVariantResult[];
+  resets: CatalogResetResult[];
 };
 
 export function variantEnvKey({ planId, interval, trial }: CatalogOffer) {
   return `WHOP_PLAN_${planId}_${interval}${trial ? "" : "_NO_TRIAL"}` as const;
+}
+
+export function resetEnvKey(planId: PlanId) {
+  return `WHOP_PLAN_RESET_${planId}` as const;
 }
 
 function sameMetadata(metadata: Metadata, expected: Record<string, string>) {
@@ -134,6 +162,20 @@ function mismatchesOf(remote: CatalogRemoteVariant, expected: CatalogVariant) {
     ["renewal_price", remote.renewal_price, expected.price],
     ["billing_period", remote.billing_period, expected.billingPeriodDays],
     ["trial_period_days", remote.trial_period_days ?? 0, expected.trialDays],
+  ];
+  return checks
+    .filter(([, actual, wanted]) => actual !== wanted)
+    .map(([field, actual, wanted]) => `${field} is ${String(actual)}, expected ${String(wanted)}`);
+}
+
+function resetMetadata(planId: PlanId): Record<string, string> {
+  return { elevate_plan: planId, elevate_purpose: USAGE_RESET };
+}
+
+function resetMismatchesOf(remote: CatalogRemoteVariant, expected: CatalogReset) {
+  const checks: [string, unknown, unknown][] = [
+    ["currency", remote.currency.toLowerCase(), "usd"],
+    ["initial_price", remote.initial_price, expected.price],
   ];
   return checks
     .filter(([, actual, wanted]) => actual !== wanted)
@@ -206,5 +248,40 @@ export async function syncCatalog(api: CatalogApi, accountId: string): Promise<C
     });
   }
 
-  return { productId: product.id, createdProduct: !existingProduct, variants };
+  const resets: CatalogResetResult[] = [];
+  for (const expected of catalogResets()) {
+    const remote = remoteVariants.find((variant) =>
+      sameMetadata(variant.metadata, resetMetadata(expected.planId)),
+    );
+    if (remote) {
+      resets.push({
+        planId: expected.planId,
+        variantId: remote.id,
+        created: false,
+        mismatches: resetMismatchesOf(remote, expected),
+      });
+      continue;
+    }
+
+    const created = await api.createVariant({
+      account_id: accountId,
+      product_id: product.id,
+      title: expected.title,
+      billing_type: "one_time",
+      release_method: "buy_now",
+      currency: "usd",
+      initial_price: expected.price,
+      unlimited_stock: true,
+      visibility: CATALOG_VISIBILITY,
+      metadata: resetMetadata(expected.planId),
+    });
+    resets.push({
+      planId: expected.planId,
+      variantId: created.id,
+      created: true,
+      mismatches: resetMismatchesOf(created, expected),
+    });
+  }
+
+  return { productId: product.id, createdProduct: !existingProduct, variants, resets };
 }

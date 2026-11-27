@@ -1,21 +1,50 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { usageResets } from "@/server/modules/billing/usage-reset";
 import { getUsageSummary } from "@/server/modules/usage/summary";
 import { requireUser } from "@/server/session";
 import { LocalTime } from "@/shared/components/shared/local-time";
+import {
+  StoredUsageReset,
+  UsageResetBuyButton,
+  UsageResetPending,
+} from "@/shared/components/shared/usage-reset";
+import { BILLING, PLANS } from "@/shared/constants/plans";
+import { formatUsd } from "@/shared/lib/format";
 import { formatShare, usageEntryLabel, usageGroups } from "@/shared/lib/usage";
 
 export const metadata: Metadata = { title: "Usage" };
 
-export default async function UsagePage() {
-  const viewer = await requireUser();
-  const usage = await getUsageSummary(viewer.userId, { recent: true });
+const RESET_FIRST_FROM = 0.9;
+const RESET_ASK_AGAIN_BELOW = 0.25;
+
+export default async function UsagePage({ searchParams }: PageProps<"/usage">) {
+  const [viewer, { reset }] = await Promise.all([requireUser(), searchParams]);
+  const [usage, foundResets] = await Promise.all([
+    getUsageSummary(viewer.userId, { recent: true }),
+    usageResets(viewer.userId),
+  ]);
   const used = Math.min(usage.usedShare, 1);
   const held = Math.min(usage.heldShare, 1 - used);
+  const resets = usage.week && !usage.unlimited ? foundResets : null;
+  const resetFirst = usage.usedShare >= RESET_FIRST_FROM || !usage.canUseAi;
+  const hasUsable = Boolean(resets?.stored.some((reset) => reset.usable));
 
   return (
     <main className="mx-auto flex max-w-3xl flex-col gap-8 px-6 py-16">
       <h1 className="text-3xl font-semibold">Usage</h1>
+
+      {reset === "saved" && (
+        <p role="status" className="text-muted">
+          Your usage is reset. This week starts again from 0%.
+        </p>
+      )}
+      {reset === "bought" && (
+        <p role="status" className="text-muted">
+          Your reset is bought. Use it below whenever you need it.
+        </p>
+      )}
+      {reset === "done" && <UsageResetPending />}
 
       {!usage.billingEnabled ? (
         <p className="text-muted text-sm">Billing is off — limits are not enforced yet.</p>
@@ -72,6 +101,53 @@ export default async function UsagePage() {
               </p>
             ) : null}
           </section>
+
+          {resets && (resets.offer || resets.stored.length > 0) && (
+            <section className="flex flex-col gap-3">
+              <h2 className="text-lg font-medium">Usage resets</h2>
+              <p className="text-muted text-sm">
+                A reset brings this week&apos;s usage back to 0%. Each one is yours for{" "}
+                {BILLING.usageResetValidDays} days, and you can keep up to{" "}
+                {BILLING.usageResetMaxUnused} unused.
+              </p>
+              {resets.stored.length > 0 && (
+                <ul className="border-border divide-border divide-y rounded-lg border">
+                  {resets.stored.map((stored) => (
+                    <StoredUsageReset
+                      key={stored.id}
+                      resetId={stored.id}
+                      planName={PLANS[stored.planId].name}
+                      expiresAt={stored.expiresAt.toISOString()}
+                      weekEndsAt={usage.week!.endsAt.toISOString()}
+                      usable={stored.usable}
+                      primary={resetFirst}
+                      lowUse={
+                        usage.usedShare < RESET_ASK_AGAIN_BELOW
+                          ? formatShare(usage.usedShare)
+                          : null
+                      }
+                    />
+                  ))}
+                </ul>
+              )}
+              {resets.offer && (
+                <UsageResetBuyButton
+                  price={formatUsd(resets.offer.priceMicroUsd)}
+                  primary={resetFirst && !hasUsable}
+                  full={resets.full}
+                  paused={!usage.canUseAi}
+                  validDays={BILLING.usageResetValidDays}
+                  maxUnused={BILLING.usageResetMaxUnused}
+                />
+              )}
+              {resets.full && (
+                <p className="text-muted text-sm">
+                  You have {BILLING.usageResetMaxUnused} unused resets. Use one before buying
+                  another.
+                </p>
+              )}
+            </section>
+          )}
 
           <section className="flex flex-col gap-3">
             <h2 className="text-lg font-medium">By feature</h2>

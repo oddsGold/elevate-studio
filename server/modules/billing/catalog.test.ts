@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  catalogResets,
   catalogVariants,
   syncCatalog,
   type CatalogApi,
@@ -35,9 +36,9 @@ function fakeApi(products: CatalogProduct[] = [], variants: CatalogRemoteVariant
         metadata: body.metadata,
         currency: body.currency,
         initial_price: body.initial_price,
-        renewal_price: body.renewal_price,
-        billing_period: body.billing_period,
-        trial_period_days: body.trial_period_days,
+        renewal_price: body.renewal_price ?? 0,
+        billing_period: body.billing_period ?? null,
+        trial_period_days: body.trial_period_days ?? null,
       };
     },
   };
@@ -58,7 +59,16 @@ function remoteVariant(expected: CatalogVariant): CatalogRemoteVariant {
   };
 }
 
-const ALL_REMOTE = catalogVariants().map(remoteVariant);
+const RESET_REMOTE: CatalogRemoteVariant[] = catalogResets().map((reset) => ({
+  id: `plan_RESET_${reset.planId}`,
+  metadata: { elevate_plan: reset.planId, elevate_purpose: "usage_reset" },
+  currency: "usd",
+  initial_price: reset.price,
+  renewal_price: 0,
+  billing_period: null,
+  trial_period_days: null,
+}));
+const ALL_REMOTE = [...catalogVariants().map(remoteVariant), ...RESET_REMOTE];
 const TRIAL_REMOTE = catalogVariants()
   .filter((variant) => variant.trial)
   .map(remoteVariant);
@@ -93,7 +103,19 @@ describe("catalogVariants", () => {
   });
 
   it("keeps variant titles within the Whop limit of 30 characters", () => {
-    for (const variant of catalogVariants()) expect(variant.title.length).toBeLessThanOrEqual(30);
+    for (const variant of [...catalogVariants(), ...catalogResets()]) {
+      expect(variant.title.length).toBeLessThanOrEqual(30);
+    }
+  });
+});
+
+describe("catalogResets", () => {
+  it("prices a usage reset at a quarter of the monthly price plus 60%", () => {
+    expect(catalogResets().map((reset) => [reset.planId, reset.price, reset.title])).toEqual([
+      ["PLUS", 25, "Plus · Usage reset"],
+      ["PRO", 50, "Pro · Usage reset"],
+      ["MAX", 100, "Max · Usage reset"],
+    ]);
   });
 });
 
@@ -105,7 +127,7 @@ describe("syncCatalog", () => {
 
     expect(result.createdProduct).toBe(true);
     expect(created.products).toHaveLength(1);
-    expect(created.variants).toHaveLength(12);
+    expect(created.variants).toHaveLength(15);
     expect(created.variants[0]).toMatchObject({
       account_id: ACCOUNT,
       product_id: result.productId,
@@ -124,8 +146,22 @@ describe("syncCatalog", () => {
       trial_period_days: 0,
       metadata: { elevate_plan: "PLUS", elevate_interval: "MONTH", elevate_trial: "none" },
     });
+    expect(created.variants[12]).toEqual({
+      account_id: ACCOUNT,
+      product_id: result.productId,
+      title: "Plus · Usage reset",
+      billing_type: "one_time",
+      release_method: "buy_now",
+      currency: "usd",
+      initial_price: 25,
+      unlimited_stock: true,
+      visibility: "quick_link",
+      metadata: { elevate_plan: "PLUS", elevate_purpose: "usage_reset" },
+    });
     expect(
-      result.variants.every((variant) => variant.created && variant.mismatches.length === 0),
+      [...result.variants, ...result.resets].every(
+        (variant) => variant.created && variant.mismatches.length === 0,
+      ),
     ).toBe(true);
   });
 
@@ -146,10 +182,42 @@ describe("syncCatalog", () => {
       result.variants.find((v) => v.planId === "MAX" && v.interval === "YEAR" && !v.trial)
         ?.variantId,
     ).toBe("plan_MAX_YEAR_NO_TRIAL");
+    expect(result.resets.map((reset) => [reset.planId, reset.variantId, reset.created])).toEqual([
+      ["PLUS", "plan_RESET_PLUS", false],
+      ["PRO", "plan_RESET_PRO", false],
+      ["MAX", "plan_RESET_MAX", false],
+    ]);
+  });
+
+  it("adds the usage resets next to the existing plans", async () => {
+    const { api, created } = fakeApi([STUDIO], catalogVariants().map(remoteVariant));
+
+    const result = await syncCatalog(api, ACCOUNT);
+
+    expect(created.variants.map((v) => [v.billing_type, v.initial_price, v.metadata])).toEqual([
+      ["one_time", 25, { elevate_plan: "PLUS", elevate_purpose: "usage_reset" }],
+      ["one_time", 50, { elevate_plan: "PRO", elevate_purpose: "usage_reset" }],
+      ["one_time", 100, { elevate_plan: "MAX", elevate_purpose: "usage_reset" }],
+    ]);
+    expect(result.variants.every((v) => !v.created)).toBe(true);
+  });
+
+  it("reports a usage reset whose price differs from the config", async () => {
+    const changed = ALL_REMOTE.map((variant) =>
+      variant.id === "plan_RESET_PRO" ? { ...variant, initial_price: 45 } : variant,
+    );
+    const { api, created } = fakeApi([STUDIO], changed);
+
+    const result = await syncCatalog(api, ACCOUNT);
+
+    expect(created.variants).toHaveLength(0);
+    expect(result.resets.find((r) => r.planId === "PRO")?.mismatches).toEqual([
+      "initial_price is 45, expected 50",
+    ]);
   });
 
   it("adds the plans without a trial next to the existing trial plans", async () => {
-    const { api, created } = fakeApi([STUDIO], TRIAL_REMOTE);
+    const { api, created } = fakeApi([STUDIO], [...TRIAL_REMOTE, ...RESET_REMOTE]);
 
     const result = await syncCatalog(api, ACCOUNT);
 
@@ -160,7 +228,7 @@ describe("syncCatalog", () => {
   });
 
   it("adds only the missing plans", async () => {
-    const { api, created } = fakeApi([STUDIO], ALL_REMOTE.slice(0, 10));
+    const { api, created } = fakeApi([STUDIO], [...ALL_REMOTE.slice(0, 10), ...RESET_REMOTE]);
 
     const result = await syncCatalog(api, ACCOUNT);
 
