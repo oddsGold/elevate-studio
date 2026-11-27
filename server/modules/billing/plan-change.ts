@@ -7,6 +7,7 @@ import { BILLING, PLAN_IDS, type PlanId } from "@/shared/constants/plans";
 import { billingAvailable } from "./account";
 import type { BillingInterval } from "./catalog";
 import type { ManageApi, WhopPaymentStatus, WhopReceipt } from "./manage";
+import { chargeOutcome, savedCard } from "./saved-card";
 import { PLAN_CHANGE, syncWhopMembership } from "./sync";
 import { whopManageApi, whopVariantId } from "./whop";
 
@@ -62,43 +63,9 @@ async function changingUser(userId: string) {
   return { ...user, subscription };
 }
 
-async function savedCard(
-  user: { whopMemberId: string | null; whopPaymentMethodId: string | null },
-  api: PlanChangeApi,
-) {
-  if (!user.whopMemberId) throw unprocessable("No card on file", { code: "NO_CARD" });
-  if (user.whopPaymentMethodId) {
-    return { memberId: user.whopMemberId, paymentMethodId: user.whopPaymentMethodId };
-  }
-  const cards = await api.listCards(user.whopMemberId);
-  const latest = cards.sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
-  if (!latest) throw unprocessable("No card on file", { code: "NO_CARD" });
-  return { memberId: user.whopMemberId, paymentMethodId: latest.id };
-}
-
-function redirectUrl(action: WhopPaymentStatus["next_action"]) {
-  if (action?.type !== "redirect" || !action.data || typeof action.data !== "object") return null;
-  const url = (action.data as { url?: unknown }).url;
-  return typeof url === "string" && url ? url : null;
-}
-
 function resultOf(status: WhopPaymentStatus, buyerPresent: boolean): PlanChangeResult {
-  if (status.status === "succeeded") return { status: "changed" };
-  if (status.status === "canceled") {
-    return { status: "failed", message: status.last_payment_error?.message ?? "Payment canceled" };
-  }
-  if (status.status === "requires_action") {
-    const url = redirectUrl(status.next_action);
-    if (buyerPresent && url) return { status: "action", url };
-    return { status: "failed", message: "Your bank asked to confirm the payment" };
-  }
-  if (status.status === "requires_confirmation" && status.last_payment_error) {
-    return {
-      status: "failed",
-      message: status.last_payment_error.message ?? "The payment didn't go through",
-    };
-  }
-  return { status: "pending" };
+  const outcome = chargeOutcome(status, buyerPresent);
+  return outcome.status === "paid" ? { status: "changed" } : outcome;
 }
 
 async function applyPaidChange(paymentId: string, api: PlanChangeApi) {

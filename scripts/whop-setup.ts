@@ -1,4 +1,4 @@
-import { syncCatalog, variantEnvKey } from "@/server/modules/billing/catalog";
+import { resetEnvKey, syncCatalog, variantEnvKey } from "@/server/modules/billing/catalog";
 import { whopCatalogApi, whopClient, whopConfig } from "@/server/modules/billing/whop";
 
 async function main() {
@@ -6,20 +6,22 @@ async function main() {
   console.log(`Whop ${config.environment}, account ${config.accountId}`);
 
   const result = await syncCatalog(whopCatalogApi(whopClient(config)), config.accountId);
+  const plans = [
+    ...result.variants.map((variant) => ({ ...variant, key: variantEnvKey(variant) })),
+    ...result.resets.map((reset) => ({ ...reset, key: resetEnvKey(reset.planId) })),
+  ];
 
   console.log(`${result.createdProduct ? "Created" : "Found"} product ${result.productId}`);
-  for (const variant of result.variants) {
-    const action = variant.created ? "created" : "found";
-    console.log(`  ${variantEnvKey(variant)}: ${variant.variantId} (${action})`);
-    for (const mismatch of variant.mismatches) console.log(`    Warning: ${mismatch}`);
+  for (const plan of plans) {
+    const action = plan.created ? "created" : "found";
+    console.log(`  ${plan.key}: ${plan.variantId} (${action})`);
+    for (const mismatch of plan.mismatches) console.log(`    Warning: ${mismatch}`);
   }
 
   console.log("\nSet these environment variables:");
-  for (const variant of result.variants) {
-    console.log(`${variantEnvKey(variant)}=${variant.variantId}`);
-  }
+  for (const plan of plans) console.log(`${plan.key}=${plan.variantId}`);
 
-  if (result.variants.some((variant) => variant.mismatches.length > 0)) {
+  if (plans.some((plan) => plan.mismatches.length > 0)) {
     console.log("\nSome plans differ from the config. Fix them in the Whop dashboard.");
     process.exitCode = 1;
   }

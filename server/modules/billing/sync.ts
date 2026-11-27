@@ -2,6 +2,8 @@ import "server-only";
 import { prisma } from "@/server/db";
 import type { Prisma, Subscription, SubscriptionStatus } from "@/server/generated/prisma/client";
 import { BILLING } from "@/shared/constants/plans";
+import { USAGE_RESET } from "./catalog";
+import { applyResetPayment } from "./usage-reset";
 import { isWhopNotFound, planOfWhopVariant, subscriptionStatusFromWhop } from "./whop";
 
 type Tx = Prisma.TransactionClient;
@@ -310,6 +312,9 @@ async function undoDuplicate(membershipId: string, api: SyncApi) {
 
 export async function syncWhopPayment(paymentId: string, api: SyncApi, now = new Date()) {
   const payment = await api.retrievePayment(paymentId);
+  if (payment.metadata?.elevate_purpose === USAGE_RESET) {
+    return applyResetPayment(payment, api, now);
+  }
   if (!payment.membership_id) return { outcome: "ignored", reason: "no membership" } as const;
 
   let result: SyncResult;

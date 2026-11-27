@@ -63,6 +63,8 @@ export const BILLING = {
   monthsPerYearPrice: 10,
   usageResetWeeksPerMonth: 4,
   usageResetMarkup: 1.6,
+  usageResetValidDays: 14,
+  usageResetMaxUnused: 3,
   containerReserveShare: 0.01,
   trialDays: 7,
   paymentRetryDays: 5,

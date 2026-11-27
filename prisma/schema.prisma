@@ -174,7 +174,9 @@ model WebhookEvent {
 
 enum UsageResetStatus {
   PENDING
+  PAID
   APPLIED
+  EXPIRED
   FAILED
 }
 
@@ -189,11 +191,14 @@ model UsageReset {
   provider          BillingProvider
   providerPaymentId String           @unique
   status            UsageResetStatus @default(PENDING)
+  paidAt            DateTime?
+  expiresAt         DateTime?
   appliedAt         DateTime?
   createdAt         DateTime         @default(now())
   updatedAt         DateTime         @updatedAt
 
   @@index([userId, createdAt])
+  @@index([status, expiresAt])
   @@map("usage_reset")
 }
 

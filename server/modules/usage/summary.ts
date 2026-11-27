@@ -74,16 +74,28 @@ export async function getUsageSummary(
     };
   }
 
-  const totals = await prisma.usageEntry.groupBy({
-    by: ["type", "kind"],
-    where: { periodId: period.id },
-    _sum: { amountMicroUsd: true },
-  });
+  const [totals, lastReset] = await Promise.all([
+    prisma.usageEntry.groupBy({
+      by: ["type", "kind"],
+      where: { periodId: period.id },
+      _sum: { amountMicroUsd: true },
+    }),
+    prisma.usageEntry.findFirst({
+      where: { periodId: period.id, type: "RESET" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      select: { units: true },
+    }),
+  ]);
+  const before =
+    lastReset?.units && typeof lastReset.units === "object" && "before" in lastReset.units
+      ? lastReset.units.before
+      : null;
+  const beforeReset = (key: string) => BigInt(unitText(before, key) ?? 0);
   const byKind = emptyByKind();
-  let adjusted = 0n;
+  let adjusted = -beforeReset("ADJUSTMENT");
   for (const { type, kind, _sum } of totals) {
     const amount = _sum.amountMicroUsd ?? 0n;
-    if (type === "DEBIT" && kind) byKind[kind] += shareOf(amount, period);
+    if (type === "DEBIT" && kind) byKind[kind] += shareOf(amount - beforeReset(kind), period);
     if (type === "ADJUSTMENT") adjusted += amount;
   }
 
