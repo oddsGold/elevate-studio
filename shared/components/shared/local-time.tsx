@@ -19,11 +19,16 @@ export function LocalTime({ iso }: { iso: string }) {
     () => false,
   );
   const date = new Date(iso);
+  const now = new Date();
+  const otherYear = inBrowser
+    ? date.getFullYear() !== now.getFullYear()
+    : date.getUTCFullYear() !== now.getUTCFullYear();
+  const format: Intl.DateTimeFormatOptions = otherYear ? { ...FORMAT, year: "numeric" } : FORMAT;
   return (
     <time dateTime={iso}>
       {inBrowser
-        ? date.toLocaleString("en-US", FORMAT)
-        : date.toLocaleString("en-US", { ...FORMAT, timeZone: "UTC", timeZoneName: "short" })}
+        ? date.toLocaleString("en-US", format)
+        : date.toLocaleString("en-US", { ...format, timeZone: "UTC", timeZoneName: "short" })}
     </time>
   );
 }
