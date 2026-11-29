@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   formatBytes,
   formatDuration,
+  formatReason,
   formatRelativeDate,
   formatStorage,
   formatUsd,
@@ -62,5 +63,19 @@ describe("formatStorage", () => {
     [1_000_000_000_000, "1 TB"],
   ])("formats a %d-byte quota as %s", (bytes, expected) => {
     expect(formatStorage(bytes)).toBe(expected);
+  });
+});
+
+describe("formatReason", () => {
+  it.each([
+    [
+      "Please contact your bank for more information.",
+      "Please contact your bank for more information",
+    ],
+    ["Payment canceled", "Payment canceled"],
+    ["Card declined.  ", "Card declined"],
+    ["Try again!", "Try again"],
+  ])("formats %j as %j", (text, expected) => {
+    expect(formatReason(text)).toBe(expected);
   });
 });

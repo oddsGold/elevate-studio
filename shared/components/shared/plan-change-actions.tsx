@@ -10,6 +10,7 @@ import {
   schedulePlanChangeAction,
 } from "@/app/actions/billing";
 import type { ActionResult } from "@/app/actions/run";
+import { formatReason } from "@/shared/lib/format";
 import { ConfirmDialog } from "./confirm-dialog";
 import { LocalTime } from "./local-time";
 
@@ -39,7 +40,7 @@ function useChangeResult() {
     if (!result.ok) return result.error;
     const change = result.data;
     if (change.status === "failed") {
-      return `The payment didn't go through: ${change.message}. Your plan didn't change.`;
+      return `The payment didn't go through: ${formatReason(change.message)}. Your plan didn't change.`;
     }
     if (change.status === "action") window.location.assign(change.url);
     else router.push(`/billing?change=${change.status === "changed" ? "saved" : "done"}`);
@@ -250,7 +251,8 @@ export function PlanChangePending() {
   if (typeof state === "object") {
     return (
       <p role="alert" className="text-danger-text">
-        The payment didn&apos;t go through: {state.failed}. Your plan didn&apos;t change.
+        The payment didn&apos;t go through: {formatReason(state.failed)}. Your plan didn&apos;t
+        change.
       </p>
     );
   }
