@@ -7,6 +7,7 @@ import {
   buyUsageResetAction,
   finishUsageResetAction,
 } from "@/app/actions/billing";
+import { formatReason } from "@/shared/lib/format";
 import { ConfirmDialog } from "./confirm-dialog";
 import { LocalTime } from "./local-time";
 
@@ -23,6 +24,38 @@ function ErrorLine({ error }: { error: string | null }) {
     <p role="alert" className="text-danger-text text-sm">
       {error}
     </p>
+  );
+}
+
+function ResetReadyDialog({ resetId, onLater }: { resetId: string; onLater: () => void }) {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  function activateNow() {
+    setError(null);
+    startTransition(async () => {
+      const result = await activateUsageResetAction(resetId);
+      if (!result.ok) return setError(result.error);
+      router.push("/usage?reset=saved");
+    });
+  }
+
+  return (
+    <ConfirmDialog
+      title="Your reset is ready"
+      message="Use it now to bring this week's usage back to 0%, or keep it for later."
+      confirmLabel={pending ? "Resetting…" : "Use it now"}
+      cancelLabel="Later"
+      tone="brand"
+      pending={pending}
+      onConfirm={activateNow}
+      onCancel={() => {
+        if (!pending) onLater();
+      }}
+    >
+      <ErrorLine error={error} />
+    </ConfirmDialog>
   );
 }
 
@@ -52,7 +85,11 @@ export function UsageResetBuyButton({
   function close() {
     if (pending) return;
     setOpen(false);
-    if (bought) router.push("/usage?reset=bought");
+  }
+
+  function later() {
+    setOpen(false);
+    router.push("/usage?reset=bought");
   }
 
   function buy() {
@@ -62,22 +99,14 @@ export function UsageResetBuyButton({
       if (!result.ok) return setError(result.error);
       const reset = result.data;
       if (reset.status === "failed") {
-        return setError(`The payment didn't go through: ${reset.message}. Nothing was charged.`);
+        return setError(
+          `The payment didn't go through: ${formatReason(reset.message)}. Nothing was charged.`,
+        );
       }
       if (reset.status === "action") return window.location.assign(reset.url);
       if (reset.status === "bought" && paused) return setBought(reset.resetId);
       setOpen(false);
       router.push(`/usage?reset=${reset.status === "bought" ? "bought" : "done"}`);
-    });
-  }
-
-  function activateNow(resetId: string) {
-    setError(null);
-    startTransition(async () => {
-      const result = await activateUsageResetAction(resetId);
-      if (!result.ok) return setError(result.error);
-      setOpen(false);
-      router.push("/usage?reset=saved");
     });
   }
 
@@ -93,18 +122,7 @@ export function UsageResetBuyButton({
       </button>
       {open &&
         (bought ? (
-          <ConfirmDialog
-            title="Your reset is ready"
-            message="Use it now to bring this week's usage back to 0%, or keep it for later."
-            confirmLabel={pending ? "Resetting…" : "Use it now"}
-            cancelLabel="Later"
-            tone="brand"
-            pending={pending}
-            onConfirm={() => activateNow(bought)}
-            onCancel={close}
-          >
-            <ErrorLine error={error} />
-          </ConfirmDialog>
+          <ResetReadyDialog resetId={bought} onLater={later} />
         ) : (
           <ConfirmDialog
             title="Buy a usage reset?"
@@ -215,9 +233,11 @@ export function StoredUsageReset({
   );
 }
 
-export function UsageResetPending() {
+export function UsageResetPending({ paused }: { paused: boolean }) {
   const router = useRouter();
-  const [state, setState] = useState<"waiting" | "late" | { failed: string }>("waiting");
+  const [state, setState] = useState<"waiting" | "late" | { failed: string } | { ready: string }>(
+    "waiting",
+  );
 
   useEffect(() => {
     let stopped = false;
@@ -227,7 +247,9 @@ export function UsageResetPending() {
       if (stopped) return;
       if (!result.ok) return setState({ failed: result.error });
       const reset = result.data;
-      if (reset.status === "bought") return router.replace("/usage?reset=bought");
+      if (reset.status === "bought") {
+        return paused ? setState({ ready: reset.resetId }) : router.replace("/usage?reset=bought");
+      }
       if (reset.status === "failed") return setState({ failed: reset.message });
       if (reset.status === "action") return window.location.assign(reset.url);
       if (Date.now() - started > REFRESH_FOR_MS) return setState("late");
@@ -237,12 +259,20 @@ export function UsageResetPending() {
     return () => {
       stopped = true;
     };
-  }, [router]);
+  }, [router, paused]);
 
+  if (typeof state === "object" && "ready" in state) {
+    return (
+      <ResetReadyDialog
+        resetId={state.ready}
+        onLater={() => router.replace("/usage?reset=bought")}
+      />
+    );
+  }
   if (typeof state === "object") {
     return (
       <p role="alert" className="text-danger-text">
-        The payment didn&apos;t go through: {state.failed}. Nothing was charged.
+        The payment didn&apos;t go through: {formatReason(state.failed)}. Nothing was charged.
       </p>
     );
   }

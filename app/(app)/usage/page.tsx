@@ -44,7 +44,7 @@ export default async function UsagePage({ searchParams }: PageProps<"/usage">) {
           Your reset is bought. Use it below whenever you need it.
         </p>
       )}
-      {reset === "done" && <UsageResetPending />}
+      {reset === "done" && <UsageResetPending paused={!usage.canUseAi} />}
 
       {!usage.billingEnabled ? (
         <p className="text-muted text-sm">Billing is off — limits are not enforced yet.</p>

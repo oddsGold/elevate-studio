@@ -48,3 +48,7 @@ export function formatUsd(microUsd: number) {
 export function formatStorage(bytes: number) {
   return bytes >= 1000 * GB ? `${bytes / (1000 * GB)} TB` : `${bytes / GB} GB`;
 }
+
+export function formatReason(text: string) {
+  return text.trim().replace(/[.!]+$/, "");
+}
