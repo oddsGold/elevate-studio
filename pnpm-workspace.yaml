@@ -1,5 +1,6 @@
 packages:
   - media-worker
+  - admin
 
 onlyBuiltDependencies:
   - "@prisma/engines"

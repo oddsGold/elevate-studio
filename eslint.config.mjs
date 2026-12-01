@@ -14,6 +14,7 @@ const eslintConfig = defineConfig([
     "next-env.d.ts",
     "server/generated/**",
     "public/editor/**",
+    "admin/**",
   ]),
 ]);
 

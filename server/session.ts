@@ -1,6 +1,6 @@
 import "server-only";
 import { headers } from "next/headers";
-import { notFound, redirect } from "next/navigation";
+import { redirect } from "next/navigation";
 import { viewerFrom } from "@/server/viewer";
 
 export async function getSession() {
@@ -16,11 +16,5 @@ export async function requireSession() {
 export async function requireUser() {
   const viewer = await requireSession();
   if (viewer.serviceAccount) redirect("/");
-  return viewer;
-}
-
-export async function requireAdmin() {
-  const viewer = await requireUser();
-  if (viewer.role !== "ADMIN") notFound();
   return viewer;
 }

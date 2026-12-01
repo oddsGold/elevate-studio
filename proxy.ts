@@ -32,6 +32,5 @@ export const config = {
     "/billing/:path*",
     "/settings/:path*",
     "/storage/:path*",
-    "/admin/:path*",
   ],
 };
