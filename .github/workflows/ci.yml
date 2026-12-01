@@ -85,3 +85,12 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Admin typecheck
+        run: pnpm --dir admin typecheck
+
+      - name: Admin lint
+        run: pnpm --dir admin lint
+
+      - name: Admin build
+        run: pnpm --dir admin build
