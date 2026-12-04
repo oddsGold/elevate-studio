@@ -2,10 +2,12 @@ import type { Metadata } from "next";
 import { prisma } from "@/server/db";
 import ComponentCard from "@admin/components/common/ComponentCard";
 import PageBreadcrumb from "@admin/components/common/PageBreadCrumb";
+import { requireAdmin } from "@admin/server/session";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
 export default async function DashboardPage() {
+  await requireAdmin();
   const users = await prisma.user.count();
 
   return (

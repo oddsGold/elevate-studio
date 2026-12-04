@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ChangeEvent,
+  type FocusEvent as ReactFocusEvent,
 } from "react";
 
 interface InputProps {
@@ -16,6 +17,7 @@ interface InputProps {
   placeholder?: string;
   value?: string | number;
   onChange?: (e: ChangeEvent<HTMLInputElement>) => void;
+  onBlur?: (e: ReactFocusEvent<HTMLInputElement>) => void;
   className?: string;
   min?: string | number;
   max?: string | number;
@@ -28,6 +30,9 @@ interface InputProps {
   label?: string;
   autoComplete?: string;
   required?: boolean;
+  inputMode?: "text" | "numeric" | "email";
+  maxLength?: number;
+  autoFocus?: boolean;
 }
 
 const Input = forwardRef<HTMLInputElement, InputProps>(
@@ -132,7 +137,13 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
           name={name}
           placeholder={isFocused || hasValue ? "" : placeholder}
           value={value}
-          onChange={onChange}
+          onChange={(event) => {
+            setHasValue(!!event.target.value);
+            onChange?.(event);
+          }}
+          onAnimationStart={(event) => {
+            if (event.animationName === "autofill-start") setHasValue(true);
+          }}
           min={min}
           max={max}
           step={step}

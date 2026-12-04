@@ -112,9 +112,19 @@
   --shadow-focus-ring: 0px 0px 0px 4px rgba(12, 140, 233, 0.12);
 }
 
+@keyframes autofill-start {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 input:-webkit-autofill {
   -webkit-box-shadow: 0 0 0 1000px white inset !important;
   -webkit-text-fill-color: #0a0a0a !important;
+  animation: autofill-start 1ms;
 }
 
 .dark input:-webkit-autofill {

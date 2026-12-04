@@ -18,13 +18,20 @@ export default defineConfig({
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./", import.meta.url)),
+      "@admin": fileURLToPath(new URL("./admin", import.meta.url)),
       "server-only": fileURLToPath(new URL("./node_modules/server-only/empty.js", import.meta.url)),
     },
   },
   test: {
     environment: "node",
     include: ["**/*.test.ts", "**/*.test.tsx"],
-    exclude: ["node_modules/**", ".next/**", "media-worker/**", "admin/**"],
+    exclude: [
+      "node_modules/**",
+      ".next/**",
+      "media-worker/**",
+      "admin/node_modules/**",
+      "admin/.next/**",
+    ],
     globalSetup: ["./test/global-setup.ts"],
     fileParallelism: false,
   },

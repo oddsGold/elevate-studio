@@ -6,12 +6,18 @@ interface LogoProps {
   isMobileOpen: boolean;
 }
 
-export function LogoMark({ full }: { full: boolean }) {
+export function LogoMark({
+  full,
+  className = "bg-gray-900 dark:bg-white",
+}: {
+  full: boolean;
+  className?: string;
+}) {
   return (
     <span
       role="img"
       aria-label="Elevate Studio"
-      className={`block h-6 bg-gray-900 dark:bg-white ${full ? "w-[175px]" : "w-6"}`}
+      className={`block h-6 ${className} ${full ? "w-[175px]" : "w-6"}`}
       style={{
         maskImage: "url(/logo.svg)",
         maskSize: "auto 100%",
