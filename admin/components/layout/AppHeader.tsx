@@ -5,8 +5,10 @@ import Link from "next/link";
 import { useSidebar } from "@admin/context/SidebarContext";
 import { LogoMark } from "@admin/components/layout/Logo";
 import { ThemeToggleButton } from "@admin/components/layout/ThemeToggleButton";
+import UserDropdown from "@admin/components/layout/UserDropdown";
+import type { Account } from "@admin/lib/account";
 
-export default function AppHeader() {
+export default function AppHeader({ account }: { account: Account }) {
   const [isApplicationMenuOpen, setApplicationMenuOpen] = useState(false);
 
   const { isMobileOpen, toggleSidebar, toggleMobileSidebar } = useSidebar();
@@ -95,11 +97,12 @@ export default function AppHeader() {
         <div
           className={`${
             isApplicationMenuOpen ? "flex" : "hidden"
-          } shadow-theme-md w-full items-center justify-end gap-4 border-b border-gray-200 bg-white px-5 py-4 lg:flex lg:border-b-0 lg:bg-transparent lg:px-0 lg:shadow-none dark:border-gray-800 dark:bg-gray-900 lg:dark:bg-transparent`}
+          } shadow-theme-md w-full items-center justify-between gap-4 border-b border-gray-200 bg-white px-5 py-4 lg:flex lg:justify-end lg:border-b-0 lg:bg-transparent lg:px-0 lg:shadow-none dark:border-gray-800 dark:bg-gray-900 lg:dark:bg-transparent`}
         >
           <div className="2xsm:gap-3 flex items-center gap-2">
             <ThemeToggleButton />
           </div>
+          <UserDropdown account={account} />
         </div>
       </div>
     </header>

@@ -4,8 +4,11 @@ import { SidebarProvider, useSidebar } from "@admin/context/SidebarContext";
 import AppSidebar from "@admin/components/layout/AppSidebar";
 import AppHeader from "@admin/components/layout/AppHeader";
 import Backdrop from "@admin/components/layout/Backdrop";
+import type { Account } from "@admin/lib/account";
 
-function LayoutContent({ children }: { children: React.ReactNode }) {
+type AppLayoutProps = { account: Account; children: React.ReactNode };
+
+function LayoutContent({ account, children }: AppLayoutProps) {
   const { isExpanded, isHovered, isMobileOpen } = useSidebar();
 
   return (
@@ -19,17 +22,17 @@ function LayoutContent({ children }: { children: React.ReactNode }) {
           isExpanded || isHovered ? "lg:ml-[290px]" : "lg:ml-[90px]"
         } ${isMobileOpen ? "ml-0" : ""}`}
       >
-        <AppHeader />
+        <AppHeader account={account} />
         <div className="mx-auto max-w-(--breakpoint-2xl) p-4 md:p-6">{children}</div>
       </div>
     </div>
   );
 }
 
-export default function AppLayout({ children }: { children: React.ReactNode }) {
+export default function AppLayout({ account, children }: AppLayoutProps) {
   return (
     <SidebarProvider>
-      <LayoutContent>{children}</LayoutContent>
+      <LayoutContent account={account}>{children}</LayoutContent>
     </SidebarProvider>
   );
 }

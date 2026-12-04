@@ -74,6 +74,9 @@ export const auth = betterAuth({
     revokeSessionsOnPasswordReset: true,
     sendResetPassword: async ({ user, url }) =>
       (await emails()).sendPasswordResetEmail(user.email, url),
+    onPasswordReset: async ({ user }) => {
+      await prisma.adminSession.deleteMany({ where: { userId: user.id } });
+    },
   },
   hooks: {
     before: createAuthMiddleware(async (ctx) => {
