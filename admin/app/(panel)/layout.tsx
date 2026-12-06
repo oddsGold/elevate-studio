@@ -5,7 +5,16 @@ export default async function PanelLayout({ children }: { children: React.ReactN
   const admin = await requireAdmin();
 
   return (
-    <AppLayout account={{ name: admin.name, email: admin.email, root: admin.root }}>
+    <AppLayout
+      account={{
+        name: admin.name,
+        email: admin.email,
+        root: admin.root,
+        roleName: admin.roleName,
+        owner: admin.owner,
+        permissions: admin.permissions,
+      }}
+    >
       {children}
     </AppLayout>
   );

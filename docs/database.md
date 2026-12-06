@@ -71,6 +71,7 @@ erDiagram
 | Поле | Тип | Навіщо |
 |---|---|---|
 | `role` | enum `USER` / `ADMIN` | доступ до адмінки |
+| `adminRoleId` | FK → `AdminRole`? | роль в адмінці (лише для `ADMIN`; знімається разом з `role`) |
 | `storageUsedBytes` | BigInt | кеш зайнятого місця **в проєктах, де користувач власник**; оновлюється при `upload complete`, `derived/complete`, збереженні блобу (`data/complete`), обкладинки проєкту (`poster/complete`) і видаленні файлу |
 | `whopUserId` | text? unique | акаунт людини у Whop (`user_…`) |
 | `whopMemberId` | text? unique | покупець у нашому бізнесі Whop (`mber_…`) |
@@ -554,6 +555,8 @@ Usage reset, як у Codex: обнуляє використане за пото�
 Окремий застосунок `admin/` (сайт `admin.elevate-studio.app`) з тією самою базою; міграції запускає лише платформа.
 
 Таблиці входу адмінки (А0.3): `AdminSession` (сесії адмінки, окремо від `Session` платформи), `TwoFactor` (секрет TOTP і запасні коди, зашифровані секретом адмінки; лише для адмінки) і поле `User.twoFactorEnabled`. Їх веде екземпляр Better Auth адмінки; `pnpm auth:generate` описує лише екземпляр платформи, тож ці моделі після нього треба зберегти вручну.
+
+Ролі адмінки (А0.4): `AdminRole` — `name` (унікальна), `description`, `builtIn` (лише вбудована `Owner`, `id = owner`; створюється міграцією, а за потреби — кодом), `permissions` (масив ключів можливостей з `server/modules/admins/permissions.ts`; невідомі ключі ігноруються); `User.adminRoleId` → `AdminRole` (`onDelete: Restrict` — роль з адмінами не видаляється). Те саме стосується `pnpm auth:generate`: поле `adminRoleId` і зв'язок треба зберегти вручну.
 
 Інших окремих таблиць поки не потрібно: адмін читає `User`, `Project`, `Subscription`, `UsagePeriod`, `UsageEntry`, `AiRun`; ручні корекції — через `UsageEntry ADJUSTMENT` з `units.reason` і `units.adminId`. Безкоштовний доступ — список, видати (пошта, план або «без обмежень», дата кінця, нотатка), зняти — через функції з §8.6.
 

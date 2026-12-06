@@ -54,11 +54,9 @@ export default function UserDropdown({ account }: { account: Account }) {
           <span className="text-theme-xs mt-0.5 block truncate text-gray-500 dark:text-gray-400">
             {account.email}
           </span>
-          {account.root && (
-            <span className="text-theme-xs mt-2 inline-block rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-white/5 dark:text-gray-300">
-              All permissions
-            </span>
-          )}
+          <span className="text-theme-xs mt-2 inline-block rounded-full bg-gray-100 px-2 py-0.5 text-gray-600 dark:bg-white/5 dark:text-gray-300">
+            {account.root ? "All permissions" : account.roleName}
+          </span>
         </div>
         <button
           type="button"

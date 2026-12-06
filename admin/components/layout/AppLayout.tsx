@@ -14,7 +14,7 @@ function LayoutContent({ account, children }: AppLayoutProps) {
   return (
     <div className="min-h-screen xl:flex">
       <div>
-        <AppSidebar />
+        <AppSidebar account={account} />
         <Backdrop />
       </div>
       <div

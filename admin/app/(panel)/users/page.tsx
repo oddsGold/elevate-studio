@@ -6,7 +6,7 @@ import { requireAdmin } from "@admin/server/session";
 export const metadata: Metadata = { title: "Users" };
 
 export default async function UsersPage() {
-  await requireAdmin();
+  await requireAdmin("users.view");
 
   return (
     <>
