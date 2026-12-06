@@ -17,6 +17,8 @@ model User {
   updatedAt        DateTime       @updatedAt
   role             String         @default("USER")
   twoFactorEnabled Boolean        @default(false)
+  adminRoleId      String?
+  adminRole        AdminRole?     @relation(fields: [adminRoleId], references: [id], onDelete: Restrict)
   sessions         Session[]
   accounts         Account[]
   twoFactors       TwoFactor[]
@@ -43,6 +45,7 @@ model User {
   grantsRevoked       AccessGrant[]   @relation("AccessGrantRevoker")
 
   @@unique([email])
+  @@index([adminRoleId])
   @@map("user")
 }
 
@@ -76,6 +79,19 @@ model AdminSession {
   @@unique([token])
   @@index([userId])
   @@map("admin_session")
+}
+
+model AdminRole {
+  id          String   @id @default(cuid())
+  name        String   @unique
+  description String   @default("")
+  builtIn     Boolean  @default(false)
+  permissions String[] @default([])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  users       User[]
+
+  @@map("admin_role")
 }
 
 model TwoFactor {

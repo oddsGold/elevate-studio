@@ -6,10 +6,15 @@ import { useSidebar } from "@admin/context/SidebarContext";
 import { navItems } from "@admin/components/layout/navigation";
 import { SidebarItem } from "@admin/components/layout/SidebarItem";
 import Logo from "@admin/components/layout/Logo";
+import type { Account } from "@admin/lib/account";
 
-export default function AppSidebar() {
+export default function AppSidebar({ account }: { account: Account }) {
   const { isExpanded, isMobileOpen, isHovered, setIsHovered } = useSidebar();
   const pathname = usePathname();
+  const items = navItems.filter(
+    ({ access }) =>
+      !access || (access === "owner" ? account.owner : account.permissions.includes(access)),
+  );
 
   const isActive = useCallback(
     (path: string) => (path === "/" ? pathname === "/" : pathname.startsWith(path)),
@@ -17,7 +22,7 @@ export default function AppSidebar() {
   );
 
   const [openSubmenu, setOpenSubmenu] = useState<number | null>(() => {
-    const index = navItems.findIndex((nav) => nav.subItems?.some((sub) => isActive(sub.path)));
+    const index = items.findIndex((nav) => nav.subItems?.some((sub) => isActive(sub.path)));
     return index === -1 ? null : index;
   });
 
@@ -38,7 +43,7 @@ export default function AppSidebar() {
       <div className="no-scrollbar flex flex-1 flex-col overflow-y-auto duration-300 ease-linear">
         <nav className="mb-6">
           <ul className="flex flex-col gap-4">
-            {navItems.map((nav, index) => (
+            {items.map((nav, index) => (
               <SidebarItem
                 key={nav.name}
                 nav={nav}

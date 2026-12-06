@@ -1,4 +1,5 @@
-import { LayoutDashboard, Users, type LucideIcon } from "lucide-react";
+import { KeyRound, LayoutDashboard, ShieldCheck, Users, type LucideIcon } from "lucide-react";
+import type { Permission } from "@/server/modules/admins/permissions";
 
 export interface NavSubItem {
   name: string;
@@ -9,10 +10,13 @@ export interface NavItem {
   name: string;
   icon: LucideIcon;
   path?: string;
+  access?: Permission | "owner";
   subItems?: NavSubItem[];
 }
 
 export const navItems: NavItem[] = [
   { name: "Dashboard", icon: LayoutDashboard, path: "/" },
-  { name: "Users", icon: Users, path: "/users" },
+  { name: "Users", icon: Users, path: "/users", access: "users.view" },
+  { name: "Admins", icon: ShieldCheck, path: "/admins", access: "owner" },
+  { name: "Roles", icon: KeyRound, path: "/roles", access: "owner" },
 ];
