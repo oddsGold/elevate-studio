@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
+import { AUDIT_ACTIONS } from "@/server/modules/admin-audit/catalog";
 import FormError from "@admin/components/auth/FormError";
 import ConfirmDialog from "@admin/components/common/ConfirmDialog";
 import Badge from "@admin/components/ui/badge/Badge";
@@ -25,13 +26,13 @@ export default function RolesList({ roles, total }: { roles: RoleRow[]; total: n
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<RoleRow | null>(null);
 
-  const remove = () => {
+  const remove = (reason: string) => {
     if (!removing) return;
     const role = removing;
     setRemoving(null);
     setError(null);
     startTransition(async () => {
-      const result = await deleteRoleAction(role.id);
+      const result = await deleteRoleAction(role.id, reason);
       if (!result.ok) {
         setError(result.error);
         return;
@@ -134,6 +135,7 @@ export default function RolesList({ roles, total }: { roles: RoleRow[]; total: n
         title="Delete this role?"
         description={removing && `The ${removing.name} role will be deleted.`}
         confirmText="Delete role"
+        reason={AUDIT_ACTIONS["role.delete"].reason}
         variant="danger"
         onConfirm={remove}
         onCancel={() => setRemoving(null)}

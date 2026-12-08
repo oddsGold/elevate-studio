@@ -558,6 +558,8 @@ Usage reset, як у Codex: обнуляє використане за пото�
 
 Ролі адмінки (А0.4): `AdminRole` — `name` (унікальна), `description`, `builtIn` (лише вбудована `Owner`, `id = owner`; створюється міграцією, а за потреби — кодом), `permissions` (масив ключів можливостей з `server/modules/admins/permissions.ts`; невідомі ключі ігноруються); `User.adminRoleId` → `AdminRole` (`onDelete: Restrict` — роль з адмінами не видаляється). Те саме стосується `pnpm auth:generate`: поле `adminRoleId` і зв'язок треба зберегти вручну.
 
+Журнал дій адмінів (А0.5): `AdminAuditEntry` (`admin_audit_entry`) — хто (`actorKind`: `ADMIN` / `SCRIPT` команда; суперадмін не пишеться зовсім; `actorId`, `actorEmail`, `actorName`, `actorRole` — знімок на момент дії, без FK, щоб запис пережив зняття адміна чи видалення акаунта), що (`action`, ключі з `server/modules/admin-audit/catalog.ts`), з ким (`targetType` `user` / `role`, `targetId`, `targetLabel`), `reason`, `details` (JSON: що було і що стало), `ipAddress`, `userAgent`, `createdAt`. Таблиця **лише дописується**: тригер `admin_audit_entry_append_only` (міграція `admin_audit`) відхиляє будь-який `UPDATE` / `DELETE`; `TRUNCATE` (тести) він не зупиняє. Індекси: час, адмін + час, дія + час, ціль + час (для історії людини в А2.4).
+
 Інших окремих таблиць поки не потрібно: адмін читає `User`, `Project`, `Subscription`, `UsagePeriod`, `UsageEntry`, `AiRun`; ручні корекції — через `UsageEntry ADJUSTMENT` з `units.reason` і `units.adminId`. Безкоштовний доступ — список, видати (пошта, план або «без обмежень», дата кінця, нотатка), зняти — через функції з §8.6.
 
 Потрібні метрики:

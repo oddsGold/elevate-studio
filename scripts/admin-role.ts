@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { prisma } from "@/server/db";
+import { recordAudit, SCRIPT_ACTOR } from "@/server/modules/admin-audit";
 import {
   grantAdmin,
   listAdmins,
@@ -28,7 +29,20 @@ async function main() {
       const names = (await listRoles()).map(({ name }) => name).join(", ");
       throw new Error(`${error instanceof Error ? error.message : error}. Roles: ${names}.`);
     });
-    const result = await grantAdmin(email, role.id);
+    const result = await prisma.$transaction(async (db) => {
+      const granted = await grantAdmin(email, role.id, db);
+      if (granted.roleChanged) {
+        await recordAudit(db, {
+          actor: SCRIPT_ACTOR,
+          action: granted.alreadyAdmin ? "admin.setRole" : "admin.add",
+          target: { type: "user", id: granted.id, label: granted.email },
+          details: granted.alreadyAdmin
+            ? { role: { from: granted.previousRole, to: granted.role } }
+            : { role: granted.role },
+        });
+      }
+      return granted;
+    });
     console.log(
       result.alreadyAdmin
         ? `${result.email} is an admin with the ${result.role} role.`
@@ -44,7 +58,18 @@ async function main() {
   }
 
   if (command === "revoke" && email) {
-    const result = await revokeAdmin(email);
+    const result = await prisma.$transaction(async (db) => {
+      const revoked = await revokeAdmin(email, db);
+      if (revoked.wasAdmin) {
+        await recordAudit(db, {
+          actor: SCRIPT_ACTOR,
+          action: "admin.remove",
+          target: { type: "user", id: revoked.id, label: revoked.email },
+          details: { role: revoked.previousRole },
+        });
+      }
+      return revoked;
+    });
     console.log(
       result.wasAdmin
         ? `${result.email} is no longer an admin and was signed out of the admin panel.`

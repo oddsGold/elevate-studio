@@ -30,7 +30,8 @@ export default function Select({
   disabled = false,
 }: SelectProps) {
   const [isFocused, setIsFocused] = useState(false);
-  const raised = isFocused || Boolean(value);
+  const raised =
+    isFocused || Boolean(value) || options.some((option) => option.value === value && option.label);
 
   return (
     <div className="relative">

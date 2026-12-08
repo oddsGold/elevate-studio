@@ -15,6 +15,7 @@ import {
   removeAdmin,
   revokeAdmin,
   roleByName,
+  roleChanges,
   setAdminRole,
   updateRole,
 } from ".";
@@ -91,10 +92,29 @@ describe("roles", () => {
     const admin = await createUser();
     await grantAdmin(admin.email, used.id);
 
-    expect(await deleteRole(free.id)).toEqual({ name: "Viewer" });
+    expect(await deleteRole(free.id)).toEqual({ id: free.id, name: "Viewer" });
     expect(await status(deleteRole(used.id))).toBe(409);
     expect(await status(deleteRole(OWNER_ROLE_ID))).toBe(403);
     expect(await status(deleteRole("missing"))).toBe(404);
+  });
+
+  it("describes what changed in a role", () => {
+    expect(
+      roleChanges(
+        { name: "Support", description: "", permissions: ["users.view", "dashboard.view"] },
+        { name: "Helpdesk", description: "", permissions: ["users.view", "users.export"] },
+      ),
+    ).toEqual({
+      name: { from: "Support", to: "Helpdesk" },
+      permissionsAdded: ["users.export"],
+      permissionsRemoved: ["dashboard.view"],
+    });
+    expect(
+      roleChanges(
+        { name: "A", description: "x", permissions: [] },
+        { name: "A", description: "x", permissions: [] },
+      ),
+    ).toEqual({});
   });
 
   it("finds a role by name in any case", async () => {
@@ -142,8 +162,11 @@ describe("admins", () => {
     await grantAdmin(helper.email, OWNER_ROLE_ID);
 
     expect(await setAdminRole(helper.id, support.id)).toEqual({
+      id: helper.id,
       email: helper.email,
       role: "Support",
+      previousRole: "Owner",
+      changed: true,
     });
     expect(await adminAccess(helper.id)).toEqual({
       roleName: "Support",

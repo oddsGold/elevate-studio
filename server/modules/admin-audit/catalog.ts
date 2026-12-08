@@ -1,0 +1,36 @@
+export type ReasonRule = "none" | "optional" | "required";
+
+export const REASON_MAX_LENGTH = 500;
+
+export const AUDIT_GROUPS = ["Sign-in", "Admins", "Roles"] as const;
+
+export const AUDIT_ACTIONS = {
+  "auth.signIn": { label: "Signed in", group: "Sign-in", reason: "none" },
+  "auth.twoFactorEnabled": {
+    label: "Set up two-factor authentication",
+    group: "Sign-in",
+    reason: "none",
+  },
+  "auth.backupCodesRenewed": { label: "Got new backup codes", group: "Sign-in", reason: "none" },
+  "auth.locked": { label: "Locked out after wrong codes", group: "Sign-in", reason: "none" },
+  "auth.passwordReset": { label: "Reset the password", group: "Sign-in", reason: "none" },
+  "admin.add": { label: "Added an admin", group: "Admins", reason: "optional" },
+  "admin.setRole": { label: "Changed an admin's role", group: "Admins", reason: "optional" },
+  "admin.remove": { label: "Removed an admin", group: "Admins", reason: "optional" },
+  "role.create": { label: "Created a role", group: "Roles", reason: "none" },
+  "role.update": { label: "Changed a role", group: "Roles", reason: "none" },
+  "role.delete": { label: "Deleted a role", group: "Roles", reason: "optional" },
+} as const satisfies Record<
+  string,
+  { label: string; group: (typeof AUDIT_GROUPS)[number]; reason: ReasonRule }
+>;
+
+export type AuditAction = keyof typeof AUDIT_ACTIONS;
+
+export function isAuditAction(value: string): value is AuditAction {
+  return Object.hasOwn(AUDIT_ACTIONS, value);
+}
+
+export function auditActionLabel(action: string) {
+  return isAuditAction(action) ? AUDIT_ACTIONS[action].label : action;
+}

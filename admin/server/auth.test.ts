@@ -79,6 +79,25 @@ function currentRootCode() {
   return root.totpAt(root.base32Decode(ROOT_SECRET), Math.floor(Date.now() / 30_000));
 }
 
+function cookieHeader(response: Response) {
+  return Object.entries(cookies(response))
+    .filter(([, value]) => value)
+    .map(([name, value]) => `${name}=${value}`)
+    .join("; ");
+}
+
+function codeFor(totpURI: string, step = 0) {
+  const secret = new URL(totpURI).searchParams.get("secret")!;
+  return root.totpAt(root.base32Decode(secret), Math.floor(Date.now() / 30_000) + step);
+}
+
+async function auditActions() {
+  const entries = await prisma.adminAuditEntry.findMany({
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  return entries.map(({ action, actorKind }) => `${actorKind} ${action}`);
+}
+
 beforeEach(async () => {
   await resetDatabase();
   mail.sent.length = 0;
@@ -179,6 +198,93 @@ describe("superadmin sign-in", () => {
   });
 });
 
+describe("sign-in in the activity log", () => {
+  it("logs the first sign-in of an admin who has no two-factor yet", async () => {
+    const user = await createUserWithPassword("ADMIN");
+    await post("/sign-in/email", { email: user.email, password: PASSWORD });
+    expect(await prisma.adminAuditEntry.findMany()).toEqual([
+      expect.objectContaining({
+        actorKind: "ADMIN",
+        actorId: user.id,
+        actorEmail: user.email,
+        action: "auth.signIn",
+        details: { method: "password", twoFactor: "not set up yet" },
+      }),
+    ]);
+  });
+
+  it("logs nothing for a wrong password or someone who is not an admin", async () => {
+    const admin = await createUserWithPassword("ADMIN");
+    const user = await createUserWithPassword("USER");
+    await post("/sign-in/email", { email: admin.email, password: "wrong-password" });
+    await post("/sign-in/email", { email: user.email, password: PASSWORD });
+    expect(await prisma.adminAuditEntry.count()).toBe(0);
+  });
+
+  it("logs setting up two-factor, a sign-in with the code and a lock after ten wrong codes", async () => {
+    const user = await createUserWithPassword("ADMIN");
+    const first = await post("/sign-in/email", { email: user.email, password: PASSWORD });
+    const session = cookieHeader(first);
+
+    const enable = await post("/two-factor/enable", { password: PASSWORD }, session);
+    const { totpURI } = (await enable.json()) as { totpURI: string };
+    const setup = await post("/two-factor/verify-totp", { code: codeFor(totpURI, -1) }, session);
+    expect(setup.status).toBe(200);
+
+    const signIn = await post("/sign-in/email", { email: user.email, password: PASSWORD });
+    expect(await signIn.json()).toMatchObject({ twoFactorRedirect: true });
+    const verified = await post(
+      "/two-factor/verify-totp",
+      { code: codeFor(totpURI) },
+      cookieHeader(signIn),
+    );
+    expect(verified.status).toBe(200);
+
+    for (let round = 0; round < 2; round++) {
+      const pending = await post("/sign-in/email", { email: user.email, password: PASSWORD });
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await post("/two-factor/verify-totp", { code: "000000" }, cookieHeader(pending));
+      }
+    }
+    const locked = await post("/sign-in/email", { email: user.email, password: PASSWORD });
+    const refused = await post(
+      "/two-factor/verify-totp",
+      { code: codeFor(totpURI, 1) },
+      cookieHeader(locked),
+    );
+    expect(await refused.json()).toMatchObject({ code: "ACCOUNT_TEMPORARILY_LOCKED" });
+
+    expect(await auditActions()).toEqual([
+      "ADMIN auth.signIn",
+      "ADMIN auth.twoFactorEnabled",
+      "ADMIN auth.signIn",
+      "ADMIN auth.locked",
+    ]);
+    expect(
+      await prisma.adminAuditEntry.findFirst({
+        where: { action: "auth.signIn" },
+        orderBy: { createdAt: "desc" },
+      }),
+    ).toMatchObject({ details: { method: "authenticator" } });
+  });
+
+  it("logs nothing about the superadmin's sign-in or wrong codes", async () => {
+    const signIn = await post("/sign-in/email", {
+      email: SERVICE_ACCOUNT.email,
+      password: SERVICE_ACCOUNT.password,
+    });
+    const pending = `${root.ROOT_PENDING_COOKIE}=${cookies(signIn)[root.ROOT_PENDING_COOKIE]}`;
+    await post("/two-factor/verify-totp", { code: currentRootCode() }, pending);
+
+    const other = `${root.ROOT_PENDING_COOKIE}=${root.rootPendingToken()}`;
+    for (let attempt = 0; attempt < 6; attempt++) {
+      await post("/two-factor/verify-totp", { code: "000000" }, other);
+    }
+
+    expect(await prisma.adminAuditEntry.count()).toBe(0);
+  });
+});
+
 describe("admin password reset", () => {
   it("sends nothing to a user who is not an admin", async () => {
     const user = await createUserWithPassword("USER");
@@ -211,5 +317,6 @@ describe("admin password reset", () => {
     expect(reset.status).toBe(200);
     expect(await prisma.adminSession.count({ where: { userId: user.id } })).toBe(0);
     expect(await prisma.session.count({ where: { userId: user.id } })).toBe(0);
+    expect(await auditActions()).toEqual(["ADMIN auth.signIn", "ADMIN auth.passwordReset"]);
   });
 });

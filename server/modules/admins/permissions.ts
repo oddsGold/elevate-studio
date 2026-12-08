@@ -45,7 +45,7 @@ export const PERMISSION_GROUPS = [
   },
   {
     name: "Activity",
-    permissions: [{ key: "audit.view", label: "See the admin activity log", soon: true }],
+    permissions: [{ key: "audit.view", label: "See the admin activity log" }],
   },
 ] as const;
 

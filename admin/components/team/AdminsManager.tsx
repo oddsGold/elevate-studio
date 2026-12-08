@@ -3,8 +3,10 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Plus } from "lucide-react";
+import { AUDIT_ACTIONS } from "@/server/modules/admin-audit/catalog";
 import FormError from "@admin/components/auth/FormError";
 import ConfirmDialog from "@admin/components/common/ConfirmDialog";
+import ReasonField from "@admin/components/common/ReasonField";
 import InputField from "@admin/components/form/InputField";
 import Select from "@admin/components/form/Select";
 import Badge from "@admin/components/ui/badge/Badge";
@@ -46,6 +48,7 @@ export default function AdminsManager({
   const [adding, setAdding] = useState(false);
   const [email, setEmail] = useState("");
   const [roleId, setRoleId] = useState("");
+  const [addReason, setAddReason] = useState("");
   const [addError, setAddError] = useState<string | null>(null);
 
   const roleOptions = roles.map((role) => ({ value: role.id, label: role.name }));
@@ -65,18 +68,18 @@ export default function AdminsManager({
     });
   };
 
-  const confirm = () => {
+  const confirm = (reason: string) => {
     if (!pending) return;
     const current = pending;
     setPending(null);
     if (current.kind === "role") {
       run(
-        () => setAdminRoleAction(current.admin.id, current.roleId),
+        () => setAdminRoleAction(current.admin.id, current.roleId, reason),
         `${current.admin.email} is now ${roleName(current.roleId)}.`,
       );
     } else {
       run(
-        () => removeAdminAction(current.admin.id),
+        () => removeAdminAction(current.admin.id, reason),
         `${current.admin.email} is no longer an admin.`,
       );
     }
@@ -86,6 +89,7 @@ export default function AdminsManager({
     setAdding(false);
     setEmail("");
     setRoleId("");
+    setAddReason("");
     setAddError(null);
   };
 
@@ -100,7 +104,7 @@ export default function AdminsManager({
       return;
     }
     startTransition(async () => {
-      const result = await addAdminAction(email, roleId);
+      const result = await addAdminAction(email, roleId, addReason);
       if (!result.ok) {
         setAddError(result.error);
         return;
@@ -224,6 +228,7 @@ export default function AdminsManager({
           `${pending.admin.email} will have the ${roleName(pending.roleId)} role. It takes effect right away.`
         }
         confirmText="Change role"
+        reason={AUDIT_ACTIONS["admin.setRole"].reason}
         onConfirm={confirm}
         onCancel={() => setPending(null)}
       />
@@ -236,6 +241,7 @@ export default function AdminsManager({
           `${pending.admin.email} will be signed out of the admin panel and won't be able to sign in again. Their account on the platform stays as it is.`
         }
         confirmText="Remove admin"
+        reason={AUDIT_ACTIONS["admin.remove"].reason}
         variant="danger"
         onConfirm={confirm}
         onCancel={() => setPending(null)}
@@ -268,6 +274,12 @@ export default function AdminsManager({
               options={roleOptions}
               value={roleId}
               onChange={setRoleId}
+            />
+            <ReasonField
+              id="admin-reason"
+              rule={AUDIT_ACTIONS["admin.add"].reason}
+              value={addReason}
+              onChange={setAddReason}
             />
             <FormError message={addError} />
           </div>
