@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { prisma } from "@/server/db";
 import { badRequest, conflict, forbidden, notFound } from "@/server/http/errors";
+import type { AuditDetails, Db } from "@/server/modules/admin-audit";
 import { knownPermissions } from "./permissions";
 
 export const OWNER_ROLE_ID = "owner";
@@ -43,14 +44,15 @@ function emailOf(email: string) {
   return parsed.data;
 }
 
-async function userOf(email: string) {
-  const user = await prisma.user.findUnique({
+async function userOf(email: string, db: Db) {
+  const user = await db.user.findUnique({
     where: { email: emailOf(email) },
     select: {
       id: true,
       email: true,
       role: true,
       adminRoleId: true,
+      adminRole: { select: { name: true } },
       emailVerified: true,
       ...hasPassword,
     },
@@ -59,17 +61,17 @@ async function userOf(email: string) {
   return user;
 }
 
-export async function ensureOwnerRole() {
-  return prisma.adminRole.upsert({
+export async function ensureOwnerRole(db: Db = prisma) {
+  return db.adminRole.upsert({
     where: { id: OWNER_ROLE_ID },
     create: OWNER_ROLE,
     update: {},
   });
 }
 
-async function roleOf(roleId: string) {
-  if (roleId === OWNER_ROLE_ID) return ensureOwnerRole();
-  const role = await prisma.adminRole.findUnique({ where: { id: roleId } });
+async function roleOf(roleId: string, db: Db) {
+  if (roleId === OWNER_ROLE_ID) return ensureOwnerRole(db);
+  const role = await db.adminRole.findUnique({ where: { id: roleId } });
   if (!role) throw notFound("Role");
   return role;
 }
@@ -83,8 +85,8 @@ export async function roleByName(name: string) {
   return role;
 }
 
-async function assertNameFree(name: string, exceptId?: string) {
-  const taken = await prisma.adminRole.findFirst({
+async function assertNameFree(db: Db, name: string, exceptId?: string) {
+  const taken = await db.adminRole.findFirst({
     where: {
       name: { equals: name, mode: "insensitive" },
       ...(exceptId && { id: { not: exceptId } }),
@@ -96,13 +98,13 @@ async function assertNameFree(name: string, exceptId?: string) {
   }
 }
 
-async function assertOwnerStays(userId: string) {
-  const user = await prisma.user.findUnique({
+async function assertOwnerStays(userId: string, db: Db) {
+  const user = await db.user.findUnique({
     where: { id: userId },
     select: { role: true, adminRoleId: true },
   });
   if (user?.role !== "ADMIN" || user.adminRoleId !== OWNER_ROLE_ID) return;
-  const owners = await prisma.user.count({ where: { ...adminWhere, adminRoleId: OWNER_ROLE_ID } });
+  const owners = await db.user.count({ where: { ...adminWhere, adminRoleId: OWNER_ROLE_ID } });
   if (owners <= 1) throw conflict("There must be at least one owner");
 }
 
@@ -119,34 +121,53 @@ export async function listRoles() {
   }));
 }
 
-export async function getRole(roleId: string) {
-  const role = await roleOf(roleId);
+export async function getRole(roleId: string, db: Db = prisma) {
+  const role = await roleOf(roleId, db);
   return { ...role, permissions: knownPermissions(role.permissions) };
 }
 
-export async function createRole(input: RoleInput) {
+type RoleSnapshot = { name: string; description: string; permissions: readonly string[] };
+
+export function roleChanges(before: RoleSnapshot, after: RoleSnapshot): AuditDetails {
+  const added = knownPermissions(after.permissions).filter(
+    (permission) => !before.permissions.includes(permission),
+  );
+  const removed = knownPermissions(before.permissions).filter(
+    (permission) => !after.permissions.includes(permission),
+  );
+  return {
+    ...(before.name !== after.name && { name: { from: before.name, to: after.name } }),
+    ...(before.description !== after.description && {
+      description: { from: before.description, to: after.description },
+    }),
+    ...(added.length > 0 && { permissionsAdded: added }),
+    ...(removed.length > 0 && { permissionsRemoved: removed }),
+  };
+}
+
+export async function createRole(input: RoleInput, db: Db = prisma) {
   const data = roleSchema.parse(input);
-  await assertNameFree(data.name);
-  return prisma.adminRole.create({
+  await assertNameFree(db, data.name);
+  return db.adminRole.create({
     data: { ...data, permissions: knownPermissions(data.permissions) },
   });
 }
 
-export async function updateRole(roleId: string, input: RoleInput) {
-  const role = await roleOf(roleId);
+export async function updateRole(roleId: string, input: RoleInput, db: Db = prisma) {
+  const role = await roleOf(roleId, db);
   if (role.builtIn) throw forbidden();
   const data = roleSchema.parse(input);
-  await assertNameFree(data.name, role.id);
-  return prisma.adminRole.update({
+  await assertNameFree(db, data.name, role.id);
+  return db.adminRole.update({
     where: { id: role.id },
     data: { ...data, permissions: knownPermissions(data.permissions) },
   });
 }
 
-export async function deleteRole(roleId: string) {
-  const role = await roleOf(roleId);
+export async function deleteRole(roleId: string, db: Db = prisma) {
+  const role = await roleOf(roleId, db);
   if (role.builtIn) throw forbidden();
-  const admins = await prisma.user.count({ where: { adminRoleId: role.id } });
+  const admins = await db.user.count({ where: { adminRoleId: role.id } });
   if (admins > 0) {
     throw conflict(
       admins === 1
@@ -154,15 +175,17 @@ export async function deleteRole(roleId: string) {
         : `${admins} admins have this role. Give them another role first.`,
     );
   }
-  await prisma.adminRole.delete({ where: { id: role.id } });
-  return { name: role.name };
+  await db.adminRole.delete({ where: { id: role.id } });
+  return { id: role.id, name: role.name };
 }
 
-export async function grantAdmin(email: string, roleId: string) {
-  const [user, role] = await Promise.all([userOf(email), roleOf(roleId)]);
+export async function grantAdmin(email: string, roleId: string, db: Db = prisma) {
+  const user = await userOf(email, db);
+  const role = await roleOf(roleId, db);
   const alreadyAdmin = user.role === "ADMIN";
-  if (alreadyAdmin && user.adminRoleId !== role.id) await assertOwnerStays(user.id);
-  await prisma.user.update({
+  const previousRole = alreadyAdmin ? (user.adminRole?.name ?? null) : null;
+  if (alreadyAdmin && user.adminRoleId !== role.id) await assertOwnerStays(user.id, db);
+  await db.user.update({
     where: { id: user.id },
     data: { role: "ADMIN", adminRoleId: role.id },
   });
@@ -170,52 +193,68 @@ export async function grantAdmin(email: string, roleId: string) {
     id: user.id,
     email: user.email,
     role: role.name,
+    roleChanged: !alreadyAdmin || user.adminRoleId !== role.id,
+    previousRole,
     alreadyAdmin,
     emailVerified: user.emailVerified,
     hasPassword: user.accounts.length > 0,
   };
 }
 
-export async function addAdmin(email: string, roleId: string) {
-  const user = await userOf(email);
+export async function addAdmin(email: string, roleId: string, db: Db = prisma) {
+  const user = await userOf(email, db);
   if (user.role === "ADMIN") throw conflict("This person is already an admin");
-  return grantAdmin(user.email, roleId);
+  return grantAdmin(user.email, roleId, db);
 }
 
-export async function setAdminRole(userId: string, roleId: string) {
-  const role = await roleOf(roleId);
-  const user = await prisma.user.findFirst({
+export async function setAdminRole(userId: string, roleId: string, db: Db = prisma) {
+  const role = await roleOf(roleId, db);
+  const user = await db.user.findFirst({
     where: { id: userId, ...adminWhere },
-    select: { id: true, email: true, adminRoleId: true },
+    select: { id: true, email: true, adminRoleId: true, adminRole: { select: { name: true } } },
   });
   if (!user) throw notFound("Admin");
-  if (user.adminRoleId !== role.id) {
-    await assertOwnerStays(user.id);
-    await prisma.user.update({ where: { id: user.id }, data: { adminRoleId: role.id } });
+  const changed = user.adminRoleId !== role.id;
+  if (changed) {
+    await assertOwnerStays(user.id, db);
+    await db.user.update({ where: { id: user.id }, data: { adminRoleId: role.id } });
   }
-  return { email: user.email, role: role.name };
+  return {
+    id: user.id,
+    email: user.email,
+    role: role.name,
+    previousRole: user.adminRole?.name ?? null,
+    changed,
+  };
 }
 
-async function revoke(user: { id: string; email: string; role: string }) {
-  if (user.role === "ADMIN") await assertOwnerStays(user.id);
-  await prisma.$transaction([
-    prisma.user.update({ where: { id: user.id }, data: { role: "USER", adminRoleId: null } }),
-    prisma.adminSession.deleteMany({ where: { userId: user.id } }),
-  ]);
-  return { email: user.email, wasAdmin: user.role === "ADMIN" };
+async function revoke(
+  user: { id: string; email: string; role: string; adminRole: { name: string } | null },
+  db: Db,
+) {
+  const wasAdmin = user.role === "ADMIN";
+  if (wasAdmin) await assertOwnerStays(user.id, db);
+  await db.user.update({ where: { id: user.id }, data: { role: "USER", adminRoleId: null } });
+  await db.adminSession.deleteMany({ where: { userId: user.id } });
+  return {
+    id: user.id,
+    email: user.email,
+    wasAdmin,
+    previousRole: wasAdmin ? (user.adminRole?.name ?? null) : null,
+  };
 }
 
-export async function revokeAdmin(email: string) {
-  return revoke(await userOf(email));
+export async function revokeAdmin(email: string, db: Db = prisma) {
+  return revoke(await userOf(email, db), db);
 }
 
-export async function removeAdmin(userId: string) {
-  const user = await prisma.user.findFirst({
+export async function removeAdmin(userId: string, db: Db = prisma) {
+  const user = await db.user.findFirst({
     where: { id: userId, ...adminWhere },
-    select: { id: true, email: true, role: true },
+    select: { id: true, email: true, role: true, adminRole: { select: { name: true } } },
   });
   if (!user) throw notFound("Admin");
-  return revoke(user);
+  return revoke(user, db);
 }
 
 export async function listAdmins() {

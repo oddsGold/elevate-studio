@@ -1,4 +1,11 @@
-import { KeyRound, LayoutDashboard, ShieldCheck, Users, type LucideIcon } from "lucide-react";
+import {
+  History,
+  KeyRound,
+  LayoutDashboard,
+  ShieldCheck,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
 import type { Permission } from "@/server/modules/admins/permissions";
 
 export interface NavSubItem {
@@ -19,4 +26,5 @@ export const navItems: NavItem[] = [
   { name: "Users", icon: Users, path: "/users", access: "users.view" },
   { name: "Admins", icon: ShieldCheck, path: "/admins", access: "owner" },
   { name: "Roles", icon: KeyRound, path: "/roles", access: "owner" },
+  { name: "Activity", icon: History, path: "/activity", access: "audit.view" },
 ];

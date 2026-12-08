@@ -95,8 +95,10 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
       }
     }, []);
 
+    const dateTypes = ["date", "time", "datetime-local", "month", "week"];
+    const raised = isFocused || hasValue || dateTypes.includes(type);
+
     const handleWrapperClick = () => {
-      const dateTypes = ["date", "time", "datetime-local", "month", "week"];
       if (dateTypes.includes(type)) {
         inputRef.current?.showPicker?.();
       } else {
@@ -122,7 +124,7 @@ const Input = forwardRef<HTMLInputElement, InputProps>(
           <label
             htmlFor={id}
             className={`pointer-events-none absolute left-4 transition-all duration-200 ease-in-out ${
-              isFocused || hasValue
+              raised
                 ? `top-0 -translate-y-3 bg-white px-1 text-xs dark:bg-gray-900 ${error ? "text-error-500" : "text-gray-800 dark:text-white/90"}`
                 : `top-[22px] -translate-y-1/2 text-sm ${error ? "text-error-500" : "text-gray-400 dark:text-white/30"}`
             }`}

@@ -94,6 +94,35 @@ model AdminRole {
   @@map("admin_role")
 }
 
+enum AdminActorKind {
+  ADMIN
+  SCRIPT
+}
+
+model AdminAuditEntry {
+  id          String         @id @default(cuid())
+  actorKind   AdminActorKind
+  actorId     String?
+  actorEmail  String?
+  actorName   String         @default("")
+  actorRole   String?
+  action      String
+  targetType  String?
+  targetId    String?
+  targetLabel String?
+  reason      String?
+  details     Json?
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime       @default(now())
+
+  @@index([createdAt])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([targetType, targetId, createdAt])
+  @@map("admin_audit_entry")
+}
+
 model TwoFactor {
   id                      String    @id
   secret                  String

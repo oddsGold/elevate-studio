@@ -7,6 +7,7 @@ import { twoFactor } from "better-auth/plugins";
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
 import { ADMIN_COOKIE_PREFIX } from "@admin/lib/auth-cookies";
+import { recordAdminEvent } from "@admin/server/auth-audit";
 import { sendAdminPasswordResetEmail } from "@admin/server/emails";
 import {
   checkRootPassword,
@@ -67,6 +68,52 @@ async function rootCodeAttempt(pending: string) {
   };
 }
 
+const TWO_FACTOR_COOKIE = "two_factor";
+const WRONG_CODE_ERRORS = ["INVALID_CODE", "INVALID_BACKUP_CODE"];
+
+type HookContext = Parameters<Parameters<typeof createAuthMiddleware>[0]>[0];
+
+async function pendingTwoFactorUserId(ctx: HookContext) {
+  const signed = await ctx.getSignedCookie(
+    ctx.context.createAuthCookie(TWO_FACTOR_COOKIE).name,
+    ctx.context.secret,
+  );
+  if (!signed) return { pending: false, userId: null };
+  const verification = await ctx.context.internalAdapter.findVerificationValue(signed);
+  return { pending: true, userId: verification?.value ?? null };
+}
+
+async function lockedJustNow(userId: string) {
+  const twoFactor = await prisma.twoFactor.findFirst({
+    where: { userId },
+    select: { lockedUntil: true },
+  });
+  return Boolean(twoFactor?.lockedUntil && twoFactor.lockedUntil.getTime() > Date.now());
+}
+
+async function recordTwoFactorResult(ctx: HookContext) {
+  const method = ctx.path === "/two-factor/verify-totp" ? "authenticator" : "backup code";
+  const returned = ctx.context.returned;
+  const newSession = ctx.context.newSession;
+  const { pending, userId } = await pendingTwoFactorUserId(ctx);
+
+  if (!(returned instanceof APIError)) {
+    if (!newSession) return;
+    await recordAdminEvent(
+      pending ? "auth.signIn" : "auth.twoFactorEnabled",
+      newSession.user.id,
+      ctx.headers,
+      pending ? { method } : undefined,
+    );
+    return;
+  }
+
+  const code = String((returned.body as { code?: unknown } | undefined)?.code ?? "");
+  if (pending && userId && WRONG_CODE_ERRORS.includes(code) && (await lockedJustNow(userId))) {
+    await recordAdminEvent("auth.locked", userId, ctx.headers, { method });
+  }
+}
+
 export const auth = betterAuth({
   appName: "ElevateStudio Admin",
   secret: env.BETTER_AUTH_SECRET,
@@ -89,8 +136,9 @@ export const auth = betterAuth({
     resetPasswordTokenExpiresIn: HOUR,
     revokeSessionsOnPasswordReset: true,
     sendResetPassword: async ({ user, url }) => sendAdminPasswordResetEmail(user.email, url),
-    onPasswordReset: async ({ user }) => {
+    onPasswordReset: async ({ user }, request) => {
       await prisma.session.deleteMany({ where: { userId: user.id } });
+      await recordAdminEvent("auth.passwordReset", user.id, request?.headers);
     },
   },
   session: {
@@ -181,6 +229,27 @@ export const auth = betterAuth({
       }
     }),
     after: createAuthMiddleware(async (ctx) => {
+      if (ctx.path === "/sign-in/email") {
+        const user = ctx.context.newSession?.user;
+        if (user && !user.twoFactorEnabled) {
+          await recordAdminEvent("auth.signIn", user.id, ctx.headers, {
+            method: "password",
+            twoFactor: "not set up yet",
+          });
+        }
+      }
+
+      if (ctx.path === "/two-factor/verify-totp" || ctx.path === "/two-factor/verify-backup-code") {
+        await recordTwoFactorResult(ctx);
+      }
+
+      if (ctx.path === "/two-factor/generate-backup-codes") {
+        const user = ctx.context.session?.user;
+        if (user && !(ctx.context.returned instanceof APIError)) {
+          await recordAdminEvent("auth.backupCodesRenewed", user.id, ctx.headers);
+        }
+      }
+
       if (ctx.path === "/sign-out") {
         ctx.setCookie(ROOT_COOKIE, "", rootCookieOptions(0));
         ctx.setCookie(ROOT_PENDING_COOKIE, "", rootCookieOptions(0));
