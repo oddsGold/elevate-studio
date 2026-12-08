@@ -5,8 +5,9 @@ import type { Subscription, SubscriptionStatus } from "@/server/generated/prisma
 import { notFound, unprocessable } from "@/server/http/errors";
 import { billingAvailable } from "./account";
 import { chargeDueChange, clearPlanChange } from "./plan-change";
+import { chargeOutcome } from "./saved-card";
 import { syncWhopMembership, type SyncApi } from "./sync";
-import { whopManageApi } from "./whop";
+import { isWhopConflict, whopDeclineMessage, whopManageApi } from "./whop";
 
 const OPEN_STATUSES: SubscriptionStatus[] = ["TRIALING", "ACTIVE", "PAST_DUE"];
 const RECENT_SETUP_MS = 60 * 60 * 1000;
@@ -159,6 +160,7 @@ export type BillingPayment = {
   card: string | null;
   trialStart: boolean;
   receipt: boolean;
+  retryable: boolean;
 };
 
 const PAYMENT_STATUSES: Record<string, BillingPaymentStatus> = {
@@ -185,7 +187,7 @@ function isZero(money: WhopMoney | null) {
   return !money || Number(money.amount) === 0;
 }
 
-function toBillingPayment(payment: WhopReceipt): BillingPayment {
+function toBillingPayment(payment: WhopReceipt, subscriptionId?: string): BillingPayment {
   const status = paymentStatus(payment);
   const charged =
     payment.presentment_total &&
@@ -202,6 +204,7 @@ function toBillingPayment(payment: WhopReceipt): BillingPayment {
     card: payment.payment_instrument?.display_name ?? null,
     trialStart: status === "PAID" && isZero(payment.total),
     receipt: status === "PAID" || status === "REFUNDED",
+    retryable: status === "FAILED" && payment.retryable && payment.membership_id === subscriptionId,
   };
 }
 
@@ -214,7 +217,7 @@ export async function listBillingPayments(
   const payments = await api.listMemberPayments(user.whopMemberId);
   return payments
     .filter((payment) => belongsTo(payment, userId, user))
-    .map(toBillingPayment)
+    .map((payment) => toBillingPayment(payment, user.subscription?.providerSubscriptionId))
     .sort((a, b) => b.at.getTime() - a.at.getTime());
 }
 
@@ -335,15 +338,56 @@ export async function finishCardChange(
 
   let retried = false;
   if (subscription.status === "PAST_DUE") {
-    const failed = (await api.listMembershipPayments(subscription.providerSubscriptionId)).find(
-      (payment) => payment.status !== "paid",
-    );
-    const receipt = failed ? await api.retrieveReceipt(failed.id) : null;
+    const receipt = await failedPayment(subscription, api);
     if (receipt?.retryable) {
-      await api.retryPayment(receipt.id);
+      await api.retryPayment(receipt.id).catch((err: unknown) => {
+        if (!whopDeclineMessage(err)) throw err;
+      });
       retried = true;
     }
   }
   await syncWhopMembership(subscription.providerSubscriptionId, api, now);
   return { status: "saved", retried };
+}
+
+async function failedPayment(subscription: Subscription, api: ManageApi) {
+  const failed = (await api.listMembershipPayments(subscription.providerSubscriptionId)).find(
+    (payment) => payment.status !== "paid",
+  );
+  return failed ? api.retrieveReceipt(failed.id) : null;
+}
+
+export type FailedPaymentResult =
+  { status: "paid" } | { status: "pending" } | { status: "failed"; message: string };
+
+const NOT_RETRYABLE = () =>
+  unprocessable("This payment can't be tried again. Change your card to pay it.", {
+    code: "PAYMENT_NOT_RETRYABLE",
+  });
+
+export async function payFailedPayment(
+  userId: string,
+  api: ManageApi = manageApi(),
+  now = new Date(),
+): Promise<FailedPaymentResult> {
+  const subscription = openSubscription((await billingUser(userId)).subscription);
+  if (subscription.status !== "PAST_DUE" || subscription.pendingPlanId) {
+    throw notFound("Failed payment");
+  }
+  const receipt = await failedPayment(subscription, api);
+  if (!receipt) throw notFound("Failed payment");
+  if (!receipt.retryable) throw NOT_RETRYABLE();
+
+  try {
+    await api.retryPayment(receipt.id);
+  } catch (err) {
+    if (isWhopConflict(err)) throw NOT_RETRYABLE();
+    const declined = whopDeclineMessage(err);
+    if (!declined) throw err;
+    await syncWhopMembership(subscription.providerSubscriptionId, api, now);
+    return { status: "failed", message: declined };
+  }
+  const outcome = chargeOutcome(await api.paymentStatus(receipt.id), false);
+  await syncWhopMembership(subscription.providerSubscriptionId, api, now);
+  return outcome.status === "action" ? { status: "pending" } : outcome;
 }

@@ -153,6 +153,27 @@ describe("syncWhopMembership", () => {
     });
   });
 
+  it("keeps the end of the trial when Whop still says trialing for the next period", async () => {
+    const user = await createUser();
+    const { api, set } = fakeApi([membership({ metadata: { elevate_user_id: user.id } })]);
+    await syncWhopMembership("mem_a", api, NOW);
+
+    const trialEnd = new Date(START.getTime() + 7 * DAY);
+    const next = {
+      metadata: { elevate_user_id: user.id },
+      current_period_start: trialEnd.toISOString(),
+      current_period_end: new Date(trialEnd.getTime() + 365 * DAY).toISOString(),
+    };
+    set(membership(next));
+    await syncWhopMembership("mem_a", api, trialEnd);
+    set(membership({ ...next, status: "past_due" }));
+    await syncWhopMembership("mem_a", api, trialEnd);
+
+    expect(
+      await prisma.subscription.findUniqueOrThrow({ where: { userId: user.id } }),
+    ).toMatchObject({ status: "PAST_DUE", trialStart: START, trialEnd });
+  });
+
   it("keeps a canceling subscription open until the period ends", async () => {
     const user = await createUser();
     const { api } = fakeApi([

@@ -14,6 +14,7 @@ import {
   CancelSubscriptionButton,
   CardChangePending,
   CheckoutPending,
+  PayFailedPaymentButton,
   ReceiptButton,
   ResumeSubscriptionButton,
 } from "@/shared/components/shared/billing-actions";
@@ -116,6 +117,10 @@ const CHANGE_NOTICES: Record<string, string> = {
   saved: "Your plan is changed.",
 };
 
+const PAYMENT_NOTICES: Record<string, string> = {
+  paid: "Your payment went through. Thank you!",
+};
+
 const CARD_NOTICES: Record<string, string> = {
   saved: "Your new card is saved. Your next payments use it.",
   retried: "Your new card is saved, and we retried your last payment on it.",
@@ -183,9 +188,11 @@ function PlanChangeStatus({ subscription }: { subscription: Subscription }) {
 function SubscriptionStatus({
   subscription,
   card,
+  retryable,
 }: {
   subscription: Subscription;
   card: BillingCard | null;
+  retryable: boolean;
 }) {
   const plan = planOf(subscription);
   const ended = subscription.status === "CANCELED" || subscription.status === "EXPIRED";
@@ -224,9 +231,15 @@ function SubscriptionStatus({
           {subscription.pastDueSince && (
             <> Whop retries it until {retriesUntil(subscription.pastDueSince)}.</>
           )}{" "}
-          Change your card to pay now. New projects and uploads are paused until the payment goes
-          through.
+          {retryable
+            ? "Pay now with the same card, or change your card."
+            : "Change your card to pay now."}{" "}
+          New projects and uploads are paused until the payment goes through.
         </p>
+      )}
+
+      {subscription.status === "PAST_DUE" && !subscription.pendingPlanId && retryable && (
+        <PayFailedPaymentButton />
       )}
 
       {ended && (
@@ -276,11 +289,12 @@ function SubscriptionStatus({
 
 export default async function BillingPage({ searchParams }: PageProps<"/billing">) {
   const viewer = await requireUser();
-  const [{ grant }, account, { checkout, status, card: cardResult, change }] = await Promise.all([
-    billingOwnerOf(viewer.userId),
-    getBillingAccount(viewer.userId),
-    searchParams,
-  ]);
+  const [{ grant }, account, { checkout, status, card: cardResult, change, payment }] =
+    await Promise.all([
+      billingOwnerOf(viewer.userId),
+      getBillingAccount(viewer.userId),
+      searchParams,
+    ]);
   const whop = billingAvailable();
   const [card, payments] = await Promise.all([
     whop && account.subscribed
@@ -296,6 +310,9 @@ export default async function BillingPage({ searchParams }: PageProps<"/billing"
         })
       : [],
   ]);
+  const retryable = payments?.some((item) => item.retryable) ?? false;
+  const paymentNotice =
+    payment === "pending" && account.subscription?.status !== "PAST_DUE" ? "paid" : payment;
 
   return (
     <main className="mx-auto flex max-w-3xl flex-col gap-6 px-6 py-16">
@@ -323,6 +340,17 @@ export default async function BillingPage({ searchParams }: PageProps<"/billing"
         )
       )}
 
+      {paymentNotice === "pending" ? (
+        <CheckoutPending />
+      ) : (
+        typeof paymentNotice === "string" &&
+        PAYMENT_NOTICES[paymentNotice] && (
+          <p role="status" className="text-muted">
+            {PAYMENT_NOTICES[paymentNotice]}
+          </p>
+        )
+      )}
+
       {grant && (
         <section className="flex flex-col gap-1">
           <p className="text-lg">
@@ -334,7 +362,7 @@ export default async function BillingPage({ searchParams }: PageProps<"/billing"
       )}
 
       {account.subscription && !(checkout === "done" && !account.subscribed) ? (
-        <SubscriptionStatus subscription={account.subscription} card={card} />
+        <SubscriptionStatus subscription={account.subscription} card={card} retryable={retryable} />
       ) : checkout === "done" && (status === "failed" || status === "canceled") ? (
         <section className="flex flex-col gap-3">
           <p role="alert" className="text-danger-text">

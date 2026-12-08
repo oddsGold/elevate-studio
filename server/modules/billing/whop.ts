@@ -84,6 +84,16 @@ export function isWhopNotFound(err: unknown) {
   return err instanceof WhopError && err.statusCode === 404;
 }
 
+export function isWhopConflict(err: unknown) {
+  return err instanceof WhopError && err.statusCode === 409;
+}
+
+export function whopDeclineMessage(err: unknown) {
+  if (!(err instanceof WhopError) || err.statusCode !== 400) return null;
+  const message = (err.body as { error?: { message?: unknown } } | undefined)?.error?.message;
+  return typeof message === "string" && message ? message : null;
+}
+
 export function whopSyncApi(config = whopConfig()): SyncApi {
   const client = whopClient(config);
   return {

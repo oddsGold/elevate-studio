@@ -1,3 +1,4 @@
+import { WhopError } from "@whop/sdk";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
 import { createUser, resetDatabase } from "@/test/db";
@@ -6,11 +7,13 @@ import {
   currentCard,
   finishCardChange,
   listBillingPayments,
+  payFailedPayment,
   receiptUrl,
   resumeSubscription,
   startCardChange,
   type ManageApi,
   type WhopCard,
+  type WhopPaymentStatus,
   type WhopReceipt,
   type WhopSetupIntent,
 } from "./manage";
@@ -141,7 +144,7 @@ function fakeApi(
     recentSetupIntents: vi.fn(async () => intents),
     setMembershipCard: vi.fn(async () => {}),
     chargeSavedCard: vi.fn(async () => ({ id: "pay_change" })),
-    paymentStatus: vi.fn(async (id: string) => ({
+    paymentStatus: vi.fn(async (id: string): Promise<WhopPaymentStatus> => ({
       id,
       status: "succeeded",
       next_action: null,
@@ -231,6 +234,7 @@ describe("listBillingPayments", () => {
       ["pay_failed", "FAILED", false, false],
       ["pay_trial", "PAID", true, true],
     ]);
+    expect(payments.map((p) => p.retryable)).toEqual([false, false, false]);
     expect(payments[0]).toMatchObject({
       amount: USD("79.38"),
       charged: { currency: "huf", amount: "27537.78" },
@@ -373,6 +377,27 @@ describe("finishCardChange", () => {
     expect(api.retryPayment).toHaveBeenCalledWith("pay_due");
   });
 
+  it("keeps the new card when the bank declines the retried payment", async () => {
+    const user = await createUser();
+    const receipts = [
+      receipt(user.id, { id: "pay_due", status: "open", substatus: "past_due", retryable: true }),
+    ];
+    const api = fakeApi(membership(user.id, { status: "past_due" }), {
+      receipts,
+      intents: [setupIntent(user.id)],
+    });
+    await syncWhopMembership("mem_a", api, START);
+    api.retryPayment.mockRejectedValueOnce(
+      new WhopError({ statusCode: 400, body: { error: { message: "Declined." } } }),
+    );
+
+    expect(await finishCardChange(user.id, "sint_1", api, NOW)).toEqual({
+      status: "saved",
+      retried: true,
+    });
+    expect(api.setMembershipCard).toHaveBeenCalledWith("mem_a", "payt_new");
+  });
+
   it("finds the latest setup of the account after a redirect", async () => {
     const user = await createUser();
     const intents = [
@@ -422,5 +447,123 @@ describe("finishCardChange", () => {
       finishCardChange(user.id, null, fakeApi(membership(user.id)), NOW),
     ).rejects.toMatchObject({ status: 404 });
     expect(api.setMembershipCard).not.toHaveBeenCalled();
+  });
+});
+
+describe("payFailedPayment", () => {
+  async function overdue(due: Partial<WhopReceipt> = {}) {
+    const user = await createUser();
+    const receipts = [
+      receipt(user.id, { id: "pay_ok" }),
+      receipt(user.id, {
+        id: "pay_due",
+        status: "open",
+        substatus: "past_due",
+        paid_at: null,
+        retryable: true,
+        ...due,
+      }),
+    ];
+    const api = fakeApi(membership(user.id, { status: "past_due" }), { receipts });
+    await syncWhopMembership("mem_a", api, START);
+    return { user, api };
+  }
+
+  it("charges the failed payment again on the same card", async () => {
+    const { user, api } = await overdue();
+
+    expect(await payFailedPayment(user.id, api, NOW)).toEqual({ status: "paid" });
+    expect(api.retryPayment).toHaveBeenCalledWith("pay_due");
+    expect(api.paymentStatus).toHaveBeenCalledWith("pay_due");
+    expect(api.retrieveMembership).toHaveBeenCalledTimes(2);
+  });
+
+  it("says why the bank refused it", async () => {
+    const { user, api } = await overdue();
+    api.paymentStatus.mockResolvedValueOnce({
+      id: "pay_due",
+      status: "canceled",
+      next_action: null,
+      last_payment_error: { message: "insufficient_funds" },
+    });
+
+    expect(await payFailedPayment(user.id, api, NOW)).toEqual({
+      status: "failed",
+      message: "insufficient_funds",
+    });
+  });
+
+  it("shows the bank's refusal when Whop declines the payment", async () => {
+    const { user, api } = await overdue();
+    api.retryPayment.mockRejectedValueOnce(
+      new WhopError({
+        statusCode: 400,
+        body: { error: { type: "bad_request", message: "Try a different payment method." } },
+      }),
+    );
+
+    expect(await payFailedPayment(user.id, api, NOW)).toEqual({
+      status: "failed",
+      message: "Try a different payment method.",
+    });
+    expect(api.paymentStatus).not.toHaveBeenCalled();
+  });
+
+  it("refuses a payment Whop won't try again", async () => {
+    const { user, api } = await overdue({ retryable: false });
+
+    await expect(payFailedPayment(user.id, api, NOW)).rejects.toMatchObject({
+      status: 422,
+      details: { code: "PAYMENT_NOT_RETRYABLE" },
+    });
+    expect(api.retryPayment).not.toHaveBeenCalled();
+  });
+
+  it("refuses when Whop says the payment was already tried again", async () => {
+    const { user, api } = await overdue();
+    api.retryPayment.mockRejectedValueOnce(new WhopError({ statusCode: 409 }));
+
+    await expect(payFailedPayment(user.id, api, NOW)).rejects.toMatchObject({
+      details: { code: "PAYMENT_NOT_RETRYABLE" },
+    });
+  });
+
+  it("has nothing to pay while the subscription is paid up", async () => {
+    const { user, api } = await subscribed();
+
+    await expect(payFailedPayment(user.id, api, NOW)).rejects.toMatchObject({ status: 404 });
+    expect(api.retryPayment).not.toHaveBeenCalled();
+  });
+
+  it("marks only the subscription's failed payment as one to pay now", async () => {
+    const user = await createUser();
+    const receipts = [
+      receipt(user.id, { id: "pay_ok" }),
+      receipt(user.id, {
+        id: "pay_due",
+        status: "open",
+        substatus: "past_due",
+        created_at: new Date(START.getTime() + DAY).toISOString(),
+        retryable: true,
+      }),
+      receipt(user.id, {
+        id: "pay_reset",
+        status: "open",
+        substatus: "failed",
+        membership_id: "mem_reset",
+        created_at: new Date(START.getTime() + 2 * DAY).toISOString(),
+        retryable: true,
+      }),
+    ];
+    const api = fakeApi(membership(user.id, { status: "past_due" }), { receipts });
+    await syncWhopMembership("mem_a", api, START);
+
+    const payments = await listBillingPayments(user.id, api);
+
+    expect(Object.fromEntries(payments.map((p) => [p.id, p.retryable]))).toEqual({
+      pay_ok: false,
+      pay_due: true,
+      pay_reset: false,
+    });
   });
 });

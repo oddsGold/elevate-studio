@@ -1,6 +1,7 @@
 "use client";
 
 import { ChevronDown } from "lucide-react";
+import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useRef, useState, useTransition } from "react";
 import { createProjectAction } from "@/app/actions/projects";
@@ -8,12 +9,20 @@ import { useDismiss } from "@/shared/hooks/use-dismiss";
 import { editorUrl } from "@/shared/lib/editor-url";
 import { MenuItem, MenuPanel } from "./menu";
 
+const ERROR_LINKS: Record<string, { href: string; label: string }> = {
+  PAYMENT_OVERDUE: { href: "/billing", label: "Change your card" },
+  USAGE_LIMIT_REACHED: { href: "/usage", label: "See usage" },
+  SUBSCRIPTION_REQUIRED: { href: "/pricing", label: "Choose a plan" },
+};
+
+type CreateError = { message: string; code?: string };
+
 export function NewProjectButton() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const folderId = pathname === "/" ? searchParams.get("folder") : null;
   const [menuOpen, setMenuOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<CreateError | null>(null);
   const [pending, startTransition] = useTransition();
   const ref = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
@@ -24,7 +33,7 @@ export function NewProjectButton() {
     setError(null);
     startTransition(async () => {
       const result = await createProjectAction(folderId);
-      if (!result.ok) return setError(result.error);
+      if (!result.ok) return setError({ message: result.error, code: result.code });
       window.location.assign(editorUrl(result.data));
     });
   }
@@ -58,11 +67,24 @@ export function NewProjectButton() {
           <MenuItem disabled>Import media…</MenuItem>
         </MenuPanel>
       )}
-      {error && (
-        <p role="alert" className="text-danger-text px-1">
-          {error}
-        </p>
-      )}
+      {error && <CreateErrorText error={error} />}
     </div>
+  );
+}
+
+function CreateErrorText({ error }: { error: CreateError }) {
+  const link = error.code ? ERROR_LINKS[error.code] : undefined;
+  return (
+    <p role="alert" className="text-danger-text px-1">
+      {error.message}
+      {link && (
+        <>
+          {". "}
+          <Link href={link.href} className="underline">
+            {link.label}
+          </Link>
+        </>
+      )}
+    </p>
   );
 }

@@ -249,6 +249,8 @@ export async function syncWhopMembership(
       toDate(membership.current_period_start) ?? toDate(membership.created_at) ?? now;
     const periodEnd = trialGoesOn?.trialEnd ?? toDate(membership.current_period_end) ?? periodStart;
     const endedAt = open ? null : (same?.endedAt ?? toDate(membership.canceled_at) ?? now);
+    const trialOver = Boolean(same?.trialEnd && periodStart >= same.trialEnd);
+    const inTrial = status === "TRIALING" && !trialOver;
 
     const data = {
       provider: "WHOP" as const,
@@ -259,11 +261,10 @@ export async function syncWhopMembership(
       currentPeriodStart: periodStart,
       currentPeriodEnd: periodEnd,
       cancelAtPeriodEnd: membership.cancel_at_period_end || membership.status === "canceling",
-      trialStart:
-        status === "TRIALING"
-          ? (same?.trialStart ?? trialGoesOn?.trialStart ?? periodStart)
-          : (same?.trialStart ?? null),
-      trialEnd: status === "TRIALING" ? periodEnd : (same?.trialEnd ?? null),
+      trialStart: inTrial
+        ? (same?.trialStart ?? trialGoesOn?.trialStart ?? periodStart)
+        : (same?.trialStart ?? null),
+      trialEnd: inTrial ? periodEnd : (same?.trialEnd ?? null),
       pastDueSince: status === "PAST_DUE" ? (same?.pastDueSince ?? now) : null,
       endedAt,
       filesDeleteAt: endedAt ? new Date(endedAt.getTime() + BILLING.filesKeptDays * DAY_MS) : null,
