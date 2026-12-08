@@ -7,3 +7,8 @@ export function actionErrorMessage(err: unknown) {
   console.error("Unhandled action error:", err);
   return "Something went wrong. Please try again.";
 }
+
+export function actionErrorCode(err: unknown) {
+  const code = err instanceof ApiError ? err.details?.code : undefined;
+  return typeof code === "string" ? code : undefined;
+}

@@ -4,6 +4,7 @@ import { badRequest } from "@/server/http/errors";
 import {
   cancelSubscription,
   finishCardChange,
+  payFailedPayment,
   receiptUrl,
   resumeSubscription,
 } from "@/server/modules/billing/manage";
@@ -43,6 +44,10 @@ export async function receiptUrlAction(paymentId: string) {
 
 export async function finishCardChangeAction(setupIntentId: string | null) {
   return runAction((userId) => finishCardChange(userId, setupIntentId));
+}
+
+export async function payFailedPaymentAction() {
+  return runAction((userId) => payFailedPayment(userId));
 }
 
 export async function changePlanNowAction(planId: string, interval: string) {

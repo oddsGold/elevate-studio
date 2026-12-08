@@ -5,9 +5,11 @@ import { useEffect, useState, useTransition } from "react";
 import {
   cancelSubscriptionAction,
   finishCardChangeAction,
+  payFailedPaymentAction,
   receiptUrlAction,
   resumeSubscriptionAction,
 } from "@/app/actions/billing";
+import { formatReason } from "@/shared/lib/format";
 import { ConfirmDialog } from "./confirm-dialog";
 import { WhopCheckout } from "./whop-checkout";
 
@@ -84,6 +86,35 @@ export function ResumeSubscriptionButton() {
     <div className="flex flex-col gap-2">
       <button type="button" onClick={resume} disabled={pending} className={BUTTON}>
         {pending ? "Resuming…" : "Resume subscription"}
+      </button>
+      <ErrorText error={error} />
+    </div>
+  );
+}
+
+export function PayFailedPaymentButton() {
+  const router = useRouter();
+  const [error, setError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
+
+  function pay() {
+    setError(null);
+    startTransition(async () => {
+      const result = await payFailedPaymentAction();
+      if (!result.ok) return setError(result.error);
+      if (result.data.status === "failed") {
+        return setError(
+          `The payment didn't go through: ${formatReason(result.data.message)}. Change your card to pay with another one.`,
+        );
+      }
+      router.push(`/billing?payment=${result.data.status}`);
+    });
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <button type="button" onClick={pay} disabled={pending} className={BUTTON}>
+        {pending ? "Paying…" : "Pay now"}
       </button>
       <ErrorText error={error} />
     </div>

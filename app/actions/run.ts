@@ -1,11 +1,12 @@
 import "server-only";
 import { revalidatePath } from "next/cache";
-import { actionErrorMessage } from "@/server/http/action-error";
+import { actionErrorCode, actionErrorMessage } from "@/server/http/action-error";
 import { unauthorized } from "@/server/http/errors";
 import { getSession } from "@/server/session";
 import { ownUserId, type Viewer } from "@/server/viewer";
 
-export type ActionResult<T = null> = { ok: true; data: T } | { ok: false; error: string };
+export type ActionResult<T = null> =
+  { ok: true; data: T } | { ok: false; error: string; code?: string };
 
 export async function runAction<T>(task: (userId: string) => Promise<T>): Promise<ActionResult<T>> {
   return runViewerAction((viewer) => task(ownUserId(viewer)));
@@ -21,6 +22,6 @@ export async function runViewerAction<T>(
     revalidatePath("/", "layout");
     return { ok: true, data };
   } catch (err) {
-    return { ok: false, error: actionErrorMessage(err) };
+    return { ok: false, error: actionErrorMessage(err), code: actionErrorCode(err) };
   }
 }
