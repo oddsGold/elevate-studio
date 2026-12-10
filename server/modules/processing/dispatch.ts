@@ -10,7 +10,7 @@ export type DispatchedJob = Pick<ProcessingJob, "id" | "assetId" | "type">;
 export const DISPATCH_TIMEOUT_MS = 5_000;
 export const MAX_JOBS_PER_DISPATCH = 10;
 
-const RUNPOD_JOB_TYPES: ProcessingJobType[] = ["PROXY", "PROXY_RANGE"];
+export const RUNPOD_JOB_TYPES: ProcessingJobType[] = ["PROXY", "PROXY_RANGE"];
 
 export const runsOnRunpod = (type: ProcessingJobType) => RUNPOD_JOB_TYPES.includes(type);
 

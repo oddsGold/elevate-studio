@@ -3,6 +3,7 @@ import { parseCookies } from "better-auth/cookies";
 import { auth } from "@/server/auth";
 import { prisma } from "@/server/db";
 import { forbidden, notFound } from "@/server/http/errors";
+import { markActive } from "@/server/modules/stats";
 import { SERVICE_ACCOUNT_COOKIE, serviceAccountFromToken } from "@/server/service-account";
 
 export type Viewer = {
@@ -32,6 +33,7 @@ export async function viewerFrom(headers: Headers): Promise<Viewer | null> {
 
   const session = await auth.api.getSession({ headers });
   if (!session) return null;
+  await markActive(session.user.id);
   return {
     userId: session.user.id,
     email: session.user.email,
