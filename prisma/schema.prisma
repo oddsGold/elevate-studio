@@ -24,9 +24,9 @@ model User {
   twoFactors       TwoFactor[]
   adminSessions    AdminSession[]
 
-  storageUsedBytes    BigInt          @default(0)
-  whopUserId          String?         @unique
-  whopMemberId        String?         @unique
+  storageUsedBytes    BigInt            @default(0)
+  whopUserId          String?           @unique
+  whopMemberId        String?           @unique
   whopPaymentMethodId String?
   subscription        Subscription?
   trialClaim          TrialClaim?
@@ -37,12 +37,13 @@ model User {
   projects            Project[]
   folders             Folder[]
   editSessions        EditSession[]
-  assets              Asset[]         @relation("AssetOwner")
-  uploadedAssets      Asset[]         @relation("AssetUploader")
+  assets              Asset[]           @relation("AssetOwner")
+  uploadedAssets      Asset[]           @relation("AssetUploader")
   uploads             Upload[]
   processingJobs      ProcessingJob[]
-  grantsCreated       AccessGrant[]   @relation("AccessGrantCreator")
-  grantsRevoked       AccessGrant[]   @relation("AccessGrantRevoker")
+  grantsCreated       AccessGrant[]     @relation("AccessGrantCreator")
+  grantsRevoked       AccessGrant[]     @relation("AccessGrantRevoker")
+  activityDays        UserActivityDay[]
 
   @@unique([email])
   @@index([adminRoleId])
@@ -597,4 +598,23 @@ model AssetProxyRange {
   @@index([assetId])
   @@index([deletedAt])
   @@map("asset_proxy_range")
+}
+
+model UserActivityDay {
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  day    DateTime @db.Date
+
+  @@id([userId, day])
+  @@index([day])
+  @@map("user_activity_day")
+}
+
+model DailyStat {
+  day          DateTime @id @db.Date
+  users        Int
+  storageBytes BigInt
+  updatedAt    DateTime @updatedAt
+
+  @@map("daily_stat")
 }
