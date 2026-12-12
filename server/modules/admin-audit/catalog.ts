@@ -2,7 +2,7 @@ export type ReasonRule = "none" | "optional" | "required";
 
 export const REASON_MAX_LENGTH = 500;
 
-export const AUDIT_GROUPS = ["Sign-in", "Admins", "Roles"] as const;
+export const AUDIT_GROUPS = ["Sign-in", "Admins", "Roles", "Users"] as const;
 
 export const AUDIT_ACTIONS = {
   "auth.signIn": { label: "Signed in", group: "Sign-in", reason: "none" },
@@ -20,6 +20,7 @@ export const AUDIT_ACTIONS = {
   "role.create": { label: "Created a role", group: "Roles", reason: "none" },
   "role.update": { label: "Changed a role", group: "Roles", reason: "none" },
   "role.delete": { label: "Deleted a role", group: "Roles", reason: "optional" },
+  "users.export": { label: "Exported users to CSV", group: "Users", reason: "none" },
 } as const satisfies Record<
   string,
   { label: string; group: (typeof AUDIT_GROUPS)[number]; reason: ReasonRule }

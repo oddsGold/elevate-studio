@@ -29,6 +29,8 @@ const DETAIL_LABELS: Record<string, string> = {
   permissions: "Permissions",
   permissionsAdded: "Permissions added",
   permissionsRemoved: "Permissions removed",
+  filters: "Filters",
+  rows: "Rows",
 };
 
 const PERMISSION_LABELS = new Map<string, string>(

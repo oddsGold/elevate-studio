@@ -1,19 +1,186 @@
 import type { Metadata } from "next";
-import ComponentCard from "@admin/components/common/ComponentCard";
+import { Download } from "lucide-react";
+import {
+  DEFAULT_USER_PAGE_SIZE,
+  DEFAULT_USER_SORT,
+  listUsers,
+  NEAR_LIMIT_SHARE,
+  parseUserQuery,
+  USER_PAGE_SIZES,
+  USER_STATUS_LABELS,
+  userPlanLabel,
+  userQueryParams,
+  type UserRow,
+  type UserStatus,
+} from "@/server/modules/admin-users";
+import { PLAN_IDS, PLANS } from "@/shared/constants/plans";
+import { formatBytes } from "@/shared/lib/format";
 import PageBreadcrumb from "@admin/components/common/PageBreadCrumb";
-import { requireAdmin } from "@admin/server/session";
+import CrudPagination from "@admin/components/crud/CrudPagination";
+import CrudTable from "@admin/components/crud/CrudTable";
+import CrudToolbar from "@admin/components/crud/CrudToolbar";
+import type { CrudColumn, FilterField } from "@admin/components/crud/types";
+import Badge from "@admin/components/ui/badge/Badge";
+import { can, requireAdmin } from "@admin/server/session";
 
 export const metadata: Metadata = { title: "Users" };
 
-export default async function UsersPage() {
-  await requireAdmin("users.view");
+const FILTERS: FilterField[] = [
+  {
+    key: "plan",
+    label: "Plan",
+    type: "multiselect",
+    options: [
+      ...PLAN_IDS.map((plan) => ({ value: plan, label: PLANS[plan].name })),
+      { value: "NONE", label: "No plan" },
+    ],
+  },
+  {
+    key: "status",
+    label: "Status",
+    type: "multiselect",
+    options: Object.entries(USER_STATUS_LABELS).map(([value, label]) => ({ value, label })),
+  },
+  { key: "from", label: "Signed up from", type: "date" },
+  { key: "to", label: "Signed up to", type: "date" },
+  { key: "near", label: `Weekly usage at ${NEAR_LIMIT_SHARE * 100}% or more`, type: "flag" },
+  { key: "over", label: "Storage over the plan", type: "flag" },
+];
+
+const COLUMNS: CrudColumn[] = [
+  { label: "User" },
+  { label: "Plan" },
+  { label: "Status" },
+  { label: "This week", sort: "usage" },
+  { label: "Storage", sort: "storage" },
+  { label: "Signed up", sort: "created" },
+  { label: "Last active", sort: "active" },
+];
+
+const STATUS_COLORS: Record<UserStatus, "success" | "warning" | "error" | "info" | "light"> = {
+  TRIALING: "info",
+  ACTIVE: "success",
+  PAST_DUE: "error",
+  CANCELED: "warning",
+  EXPIRED: "light",
+  FREE_ACCESS: "info",
+  NONE: "light",
+};
+
+const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
+
+function usageText(user: UserRow) {
+  if (user.unlimited) return { text: "No limit", warn: false };
+  if (user.usageShare === null) return { text: "—", warn: false };
+  const percent = user.usageShare * 100;
+  const text = percent > 0 && percent < 1 ? "<1%" : `${Math.floor(percent)}%`;
+  return { text, warn: user.usageShare >= NEAR_LIMIT_SHARE };
+}
+
+function UserCells({ user }: { user: UserRow }) {
+  const usage = usageText(user);
+  const over = user.storageQuotaBytes !== null && user.storageUsedBytes > user.storageQuotaBytes;
+  return (
+    <tr className="hover:bg-gray-50 dark:hover:bg-white/[0.02]">
+      <td className="px-5 py-4">
+        <span className="text-theme-sm block font-medium text-gray-800 dark:text-white/90">
+          {user.email}
+        </span>
+        <span className="text-theme-xs flex flex-wrap items-center gap-1.5 text-gray-500 dark:text-gray-400">
+          {user.name && <span>{user.name}</span>}
+          {!user.emailVerified && <span>Email not verified</span>}
+          {user.admin && (
+            <Badge size="sm" color="primary">
+              Admin
+            </Badge>
+          )}
+        </span>
+      </td>
+      <td className="text-theme-sm px-5 py-4 whitespace-nowrap text-gray-800 dark:text-white/90">
+        {userPlanLabel(user)}
+      </td>
+      <td className="px-5 py-4">
+        <Badge size="sm" color={STATUS_COLORS[user.status]}>
+          {USER_STATUS_LABELS[user.status]}
+        </Badge>
+      </td>
+      <td
+        className={`text-theme-sm px-5 py-4 whitespace-nowrap ${
+          usage.warn ? "text-error-600 dark:text-error-500" : "text-gray-500 dark:text-gray-400"
+        }`}
+      >
+        {usage.text}
+      </td>
+      <td
+        className={`text-theme-sm px-5 py-4 whitespace-nowrap ${
+          over ? "text-error-600 dark:text-error-500" : "text-gray-500 dark:text-gray-400"
+        }`}
+      >
+        {formatBytes(Number(user.storageUsedBytes))}
+        {user.storageQuotaBytes !== null && ` of ${formatBytes(Number(user.storageQuotaBytes))}`}
+      </td>
+      <td className="text-theme-sm px-5 py-4 whitespace-nowrap text-gray-500 dark:text-gray-400">
+        {dateFormat.format(user.createdAt)}
+      </td>
+      <td className="text-theme-sm px-5 py-4 whitespace-nowrap text-gray-500 dark:text-gray-400">
+        {user.lastActiveAt ? dateFormat.format(user.lastActiveAt) : "Never"}
+      </td>
+    </tr>
+  );
+}
+
+export default async function UsersPage({ searchParams }: PageProps<"/users">) {
+  const admin = await requireAdmin("users.view");
+  const query = parseUserQuery(await searchParams);
+  const { users, total, page, pages, pageSize } = await listUsers(query);
+  const params = userQueryParams({ ...query, page });
+  const exportParams = userQueryParams({ ...query, page: undefined, pageSize: undefined });
+  const exportHref = `/users/export${exportParams.size ? `?${exportParams}` : ""}`;
 
   return (
     <>
       <PageBreadcrumb breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Users" }]} />
-      <ComponentCard title="Users" desc="The list of users will appear here.">
-        <p className="text-sm text-gray-500 dark:text-gray-400">Coming soon.</p>
-      </ComponentCard>
+      <div className="rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-white/[0.03]">
+        <CrudToolbar
+          fields={FILTERS}
+          pageSize={pageSize}
+          pageSizes={USER_PAGE_SIZES}
+          defaultPageSize={DEFAULT_USER_PAGE_SIZE}
+          searchPlaceholder="Email, name, user or Whop ID"
+          actions={
+            can(admin, "users.export") && (
+              <a
+                href={exportHref}
+                className="text-theme-sm shadow-theme-xs bg-brand-500 hover:bg-brand-600 inline-flex items-center gap-2 rounded-lg px-4 py-2.5 font-medium text-white"
+              >
+                <Download className="h-4 w-4" />
+                Export CSV
+              </a>
+            )
+          }
+        />
+        <CrudTable
+          columns={COLUMNS}
+          sort={query.sort ?? DEFAULT_USER_SORT}
+          defaultSort={DEFAULT_USER_SORT}
+          path="/users"
+          params={params}
+          empty="No users match these filters."
+        >
+          {users.map((user) => (
+            <UserCells key={user.id} user={user} />
+          ))}
+        </CrudTable>
+        <CrudPagination
+          path="/users"
+          params={params}
+          page={page}
+          pages={pages}
+          pageSize={pageSize}
+          total={total}
+          shown={users.length}
+        />
+      </div>
     </>
   );
 }
