@@ -7,7 +7,7 @@ export const PERMISSION_GROUPS = [
     name: "Users",
     permissions: [
       { key: "users.view", label: "See users and their details" },
-      { key: "users.export", label: "Export users to CSV", soon: true },
+      { key: "users.export", label: "Export users to CSV" },
       { key: "users.notes", label: "Write notes about a user", soon: true },
     ],
   },
