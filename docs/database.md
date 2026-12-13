@@ -65,6 +65,7 @@ erDiagram
 - **Зв'язування акаунтів** за підтвердженим email: пароль, Google, Apple і посилання на ту саму пошту = один `User`.
 - Apple може віддати приховану адресу (`…@privaterelay.appleid.com`) — листи на неї доходять, лише якщо домен розсилки зареєстрований в Apple.
 - `Session` у Better Auth уже зберігає `ipAddress` і `userAgent` — цього вистачає, щоб бачити підозрілі trial (§8.3).
+- Місце входу (А2.3, 2026-12-12): `Session.city` і `Session.country` (код країни ISO) — з заголовків Vercel `x-vercel-ip-city` / `x-vercel-ip-country` у момент створення сесії (хук `databaseHooks.session.create` у `server/auth.ts`); `User.lastSignInAt` — час останнього входу (той самий хук), бо Better Auth видаляє сесії при виході й закінченні. Старі сесії й локальний запуск — без міста.
 
 Наші поля в `User`:
 
@@ -559,6 +560,8 @@ Usage reset, як у Codex: обнуляє використане за пото�
 Ролі адмінки (А0.4): `AdminRole` — `name` (унікальна), `description`, `builtIn` (лише вбудована `Owner`, `id = owner`; створюється міграцією, а за потреби — кодом), `permissions` (масив ключів можливостей з `server/modules/admins/permissions.ts`; невідомі ключі ігноруються); `User.adminRoleId` → `AdminRole` (`onDelete: Restrict` — роль з адмінами не видаляється). Те саме стосується `pnpm auth:generate`: поле `adminRoleId` і зв'язок треба зберегти вручну.
 
 Журнал дій адмінів (А0.5): `AdminAuditEntry` (`admin_audit_entry`) — хто (`actorKind`: `ADMIN` / `SCRIPT` команда; суперадмін не пишеться зовсім; `actorId`, `actorEmail`, `actorName`, `actorRole` — знімок на момент дії, без FK, щоб запис пережив зняття адміна чи видалення акаунта), що (`action`, ключі з `server/modules/admin-audit/catalog.ts`), з ким (`targetType` `user` / `role`, `targetId`, `targetLabel`), `reason`, `details` (JSON: що було і що стало), `ipAddress`, `userAgent`, `createdAt`. Таблиця **лише дописується**: тригер `admin_audit_entry_append_only` (міграція `admin_audit`) відхиляє будь-який `UPDATE` / `DELETE`; `TRUNCATE` (тести) він не зупиняє. Індекси: час, адмін + час, дія + час, ціль + час (для історії людини в А2.4).
+
+Картка користувача (А2.3) окремих таблиць не має: читає `User`, `Account`, `Session` (з `city` / `country`), `Subscription`, `AccessGrant`, `TrialClaim` (зв'язані акаунти — той самий `cardFingerprint` або `whopMemberId`), `UsagePeriod`, `UsageEntry`, `UsageReset`, `Project`, `Asset`, `ProcessingJob`; нічого не пише (новий тиждень відкриває лише платформа).
 
 Головна адмінки (А1): `UserActivityDay` (`user_activity_day`) — день (UTC, `date`), коли людина користувалася платформою чи редактором: один рядок на людину на день (`@@id([userId, day])`), пише `markActive` з `viewerFrom` (суперкористувача немає — він не в БД); видалення акаунта видаляє і його дні. `DailyStat` (`daily_stat`) — знімок дня: `users`, `storageBytes` (сума `User.storageUsedBytes`); Vercel Cron `GET /api/cron/stats` щогодини о :55 перезаписує рядок поточного дня, тож лишається число на кінець дня. Обидві таблиці починають наповнюватись із дня викладання; «активні за 7 / 30 днів» додатково беруть `Session.updatedAt` і `Project.lastOpenedAt`, тож працюють і для днів до того. Витрати на обробку рахуються з `ProcessingJob` (час роботи × ціна машини з `PROCESSING_MACHINES`; задачі одного запуску — один раз), а не з `UsageEntry`, бо задачі суперкористувача в облік ліміту не потрапляють.
 

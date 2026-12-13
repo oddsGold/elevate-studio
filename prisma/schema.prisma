@@ -17,6 +17,7 @@ model User {
   updatedAt        DateTime       @updatedAt
   role             String         @default("USER")
   twoFactorEnabled Boolean        @default(false)
+  lastSignInAt     DateTime?
   adminRoleId      String?
   adminRole        AdminRole?     @relation(fields: [adminRoleId], references: [id], onDelete: Restrict)
   sessions         Session[]
@@ -58,6 +59,8 @@ model Session {
   updatedAt DateTime @updatedAt
   ipAddress String?
   userAgent String?
+  city      String?
+  country   String?
   userId    String
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 

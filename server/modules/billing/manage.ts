@@ -161,6 +161,7 @@ export type BillingPayment = {
   trialStart: boolean;
   receipt: boolean;
   retryable: boolean;
+  purpose: string | null;
 };
 
 const PAYMENT_STATUSES: Record<string, BillingPaymentStatus> = {
@@ -205,6 +206,10 @@ function toBillingPayment(payment: WhopReceipt, subscriptionId?: string): Billin
     trialStart: status === "PAID" && isZero(payment.total),
     receipt: status === "PAID" || status === "REFUNDED",
     retryable: status === "FAILED" && payment.retryable && payment.membership_id === subscriptionId,
+    purpose:
+      typeof payment.metadata?.elevate_purpose === "string"
+        ? payment.metadata.elevate_purpose
+        : null,
   };
 }
 
