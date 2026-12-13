@@ -28,6 +28,7 @@ export function TwoFactorForm() {
   const [useBackup, setUseBackup] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expired, setExpired] = useState(false);
+  const [leaving, setLeaving] = useState(false);
 
   const {
     register,
@@ -40,6 +41,7 @@ export function TwoFactorForm() {
   });
 
   const onSubmit = async ({ code }: CodeValues) => {
+    if (leaving) return;
     setError(null);
     const { error } = useBackup
       ? await authClient.twoFactor.verifyBackupCode({ code: code.trim() })
@@ -50,6 +52,7 @@ export function TwoFactorForm() {
       reset({ code: "" });
       return;
     }
+    setLeaving(true);
     router.replace("/");
     router.refresh();
   };
@@ -89,6 +92,7 @@ export function TwoFactorForm() {
               maxLength={useBackup ? 32 : 6}
               autoComplete="one-time-code"
               autoFocus
+              disabled={leaving}
               {...register("code", {
                 onChange: (event) => {
                   if (!useBackup && /^\d{6}$/.test(event.target.value)) {
@@ -99,14 +103,14 @@ export function TwoFactorForm() {
               error={!!errors.code}
               errorMessage={errors.code?.message}
             />
-            <Button type="submit" disabled={isSubmitting} className="w-full">
-              {isSubmitting ? "Checking..." : "Verify"}
+            <Button type="submit" disabled={isSubmitting || leaving} className="w-full">
+              {leaving ? "Signing in..." : isSubmitting ? "Checking..." : "Verify"}
             </Button>
           </>
         )}
       </form>
       <div className="mt-6 flex items-center justify-between text-sm">
-        {!expired && (
+        {!expired && !leaving && (
           <button
             type="button"
             onClick={toggleMode}

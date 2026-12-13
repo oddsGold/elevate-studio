@@ -1,5 +1,6 @@
 import { Activity, Cpu, HardDrive, Users } from "lucide-react";
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import Link from "next/link";
 import { DASHBOARD_RANGES, getDashboard, type DashboardRange } from "@/server/modules/stats";
 import { formatBytes } from "@/shared/lib/format";
@@ -8,6 +9,7 @@ import PageBreadcrumb from "@admin/components/common/PageBreadCrumb";
 import DashboardCharts from "@admin/components/dashboard/DashboardCharts";
 import { formatCost, formatCount } from "@admin/components/dashboard/format";
 import MetricCard from "@admin/components/dashboard/MetricCard";
+import { DashboardSkeleton } from "@admin/components/ui/skeleton/PageSkeletons";
 import { can, requireAdmin } from "@admin/server/session";
 
 export const metadata: Metadata = { title: "Dashboard" };
@@ -55,6 +57,15 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
   }
 
   const range = rangeOf((await searchParams).range);
+
+  return (
+    <Suspense key={range} fallback={<DashboardSkeleton />}>
+      <Dashboard range={range} />
+    </Suspense>
+  );
+}
+
+async function Dashboard({ range }: { range: DashboardRange }) {
   const { users, storage, processing, days } = await getDashboard(range);
 
   return (
