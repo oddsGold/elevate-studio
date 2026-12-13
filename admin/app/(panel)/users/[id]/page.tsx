@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { notFound } from "next/navigation";
 import { getUserBilling, getUserCard } from "@/server/modules/admin-users/card";
 import PageBreadcrumb from "@admin/components/common/PageBreadCrumb";
@@ -9,15 +10,13 @@ import SessionsTab from "@admin/components/users/SessionsTab";
 import StorageTab from "@admin/components/users/StorageTab";
 import UsageTab from "@admin/components/users/UsageTab";
 import UserHeader from "@admin/components/users/UserHeader";
-import UserTabs, { userTabOf } from "@admin/components/users/UserTabs";
+import UserTabs, { userTabOf, type UserTab } from "@admin/components/users/UserTabs";
+import { UserCardSkeleton } from "@admin/components/ui/skeleton/PageSkeletons";
 import { requireAdmin } from "@admin/server/session";
 
 export const metadata: Metadata = { title: "User" };
 
-export default async function UserPage({ params, searchParams }: PageProps<"/users/[id]">) {
-  await requireAdmin("users.view");
-  const { id } = await params;
-  const tab = userTabOf((await searchParams).tab);
+async function UserCard({ id, tab }: { id: string; tab: UserTab }) {
   const user = await getUserCard(id);
   if (!user) notFound();
   const billing =
@@ -45,5 +44,17 @@ export default async function UserPage({ params, searchParams }: PageProps<"/use
         {tab === "processing" && <ProcessingTab user={user} />}
       </div>
     </>
+  );
+}
+
+export default async function UserPage({ params, searchParams }: PageProps<"/users/[id]">) {
+  await requireAdmin("users.view");
+  const { id } = await params;
+  const tab = userTabOf((await searchParams).tab);
+
+  return (
+    <Suspense key={tab} fallback={<UserCardSkeleton />}>
+      <UserCard id={id} tab={tab} />
+    </Suspense>
   );
 }

@@ -25,6 +25,7 @@ export function SignInForm({ notice }: { notice?: string }) {
   const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [leaving, setLeaving] = useState(false);
 
   const {
     register,
@@ -42,6 +43,7 @@ export function SignInForm({ notice }: { notice?: string }) {
       setError(authErrorText(error));
       return;
     }
+    setLeaving(true);
     if (data && "twoFactorRedirect" in data && data.twoFactorRedirect) {
       router.push("/sign-in/two-factor");
       return;
@@ -96,8 +98,8 @@ export function SignInForm({ notice }: { notice?: string }) {
             Forgot password?
           </Link>
         </div>
-        <Button type="submit" disabled={isSubmitting} className="w-full">
-          {isSubmitting ? "Signing in..." : "Sign in"}
+        <Button type="submit" disabled={isSubmitting || leaving} className="w-full">
+          {isSubmitting || leaving ? "Signing in..." : "Sign in"}
         </Button>
       </form>
     </div>

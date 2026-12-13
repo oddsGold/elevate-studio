@@ -133,6 +133,7 @@ function ScanStep({ totpURI, onVerified }: { totpURI: string; onVerified: () => 
 function BackupCodesStep({ backupCodes }: { backupCodes: string[] }) {
   const router = useRouter();
   const [saved, setSaved] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const text = backupCodes.join("\n");
 
   const download = () => {
@@ -180,14 +181,15 @@ function BackupCodesStep({ backupCodes }: { backupCodes: string[] }) {
       </label>
       <Button
         type="button"
-        disabled={!saved}
+        disabled={!saved || leaving}
         className="w-full"
         onClick={() => {
+          setLeaving(true);
           router.replace("/");
           router.refresh();
         }}
       >
-        Go to the admin panel
+        {leaving ? "Opening..." : "Go to the admin panel"}
       </Button>
     </>
   );

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import Link from "next/link";
 import { Download, Eye } from "lucide-react";
 import {
@@ -11,6 +12,7 @@ import {
   USER_STATUS_LABELS,
   userPlanLabel,
   userQueryParams,
+  type UserListQuery,
   type UserRow,
 } from "@/server/modules/admin-users";
 import { PLAN_IDS, PLANS } from "@/shared/constants/plans";
@@ -21,6 +23,7 @@ import CrudTable from "@admin/components/crud/CrudTable";
 import CrudToolbar from "@admin/components/crud/CrudToolbar";
 import type { CrudColumn, FilterField } from "@admin/components/crud/types";
 import Badge from "@admin/components/ui/badge/Badge";
+import { TableSkeleton } from "@admin/components/ui/skeleton/PageSkeletons";
 import { STATUS_COLORS } from "@admin/components/users/status";
 import { can, requireAdmin } from "@admin/server/session";
 
@@ -134,11 +137,40 @@ function UserCells({ user }: { user: UserRow }) {
   );
 }
 
+async function UsersTable({ query }: { query: UserListQuery }) {
+  const { users, total, page, pages, pageSize } = await listUsers(query);
+  const params = userQueryParams({ ...query, page });
+
+  return (
+    <>
+      <CrudTable
+        columns={COLUMNS}
+        sort={query.sort ?? DEFAULT_USER_SORT}
+        defaultSort={DEFAULT_USER_SORT}
+        path="/users"
+        params={params}
+        empty="No users match these filters."
+      >
+        {users.map((user) => (
+          <UserCells key={user.id} user={user} />
+        ))}
+      </CrudTable>
+      <CrudPagination
+        path="/users"
+        params={params}
+        page={page}
+        pages={pages}
+        pageSize={pageSize}
+        total={total}
+        shown={users.length}
+      />
+    </>
+  );
+}
+
 export default async function UsersPage({ searchParams }: PageProps<"/users">) {
   const admin = await requireAdmin("users.view");
   const query = parseUserQuery(await searchParams);
-  const { users, total, page, pages, pageSize } = await listUsers(query);
-  const params = userQueryParams({ ...query, page });
   const exportParams = userQueryParams({ ...query, page: undefined, pageSize: undefined });
   const exportHref = `/users/export${exportParams.size ? `?${exportParams}` : ""}`;
 
@@ -148,7 +180,7 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
       <div className="rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-white/[0.03]">
         <CrudToolbar
           fields={FILTERS}
-          pageSize={pageSize}
+          pageSize={query.pageSize ?? DEFAULT_USER_PAGE_SIZE}
           pageSizes={USER_PAGE_SIZES}
           defaultPageSize={DEFAULT_USER_PAGE_SIZE}
           searchPlaceholder="Email, name, user or Whop ID"
@@ -164,27 +196,16 @@ export default async function UsersPage({ searchParams }: PageProps<"/users">) {
             )
           }
         />
-        <CrudTable
-          columns={COLUMNS}
-          sort={query.sort ?? DEFAULT_USER_SORT}
-          defaultSort={DEFAULT_USER_SORT}
-          path="/users"
-          params={params}
-          empty="No users match these filters."
+        <Suspense
+          key={userQueryParams(query).toString()}
+          fallback={
+            <div className="border-t border-gray-100 dark:border-white/[0.05]">
+              <TableSkeleton columns={COLUMNS.length} bare />
+            </div>
+          }
         >
-          {users.map((user) => (
-            <UserCells key={user.id} user={user} />
-          ))}
-        </CrudTable>
-        <CrudPagination
-          path="/users"
-          params={params}
-          page={page}
-          pages={pages}
-          pageSize={pageSize}
-          total={total}
-          shown={users.length}
-        />
+          <UsersTable query={query} />
+        </Suspense>
       </div>
     </>
   );
