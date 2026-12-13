@@ -5,6 +5,7 @@ import { nextCookies } from "better-auth/next-js";
 import { captcha, magicLink } from "better-auth/plugins";
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
+import { requestLocation } from "@/server/modules/auth/location";
 import {
   checkServiceAccountPassword,
   isServiceAccountEmail,
@@ -115,6 +116,19 @@ export const auth = betterAuth({
         before: async (user) => (isServiceAccountEmail(user.email) ? false : undefined),
       },
     },
+    session: {
+      create: {
+        before: async (session, ctx) => ({
+          data: { ...session, ...requestLocation(ctx?.headers ?? ctx?.request?.headers) },
+        }),
+        after: async (session) => {
+          await prisma.user.update({
+            where: { id: session.userId },
+            data: { lastSignInAt: session.createdAt },
+          });
+        },
+      },
+    },
   },
   emailVerification: {
     sendOnSignUp: true,
@@ -132,6 +146,10 @@ export const auth = betterAuth({
     },
   },
   session: {
+    additionalFields: {
+      city: { type: "string", required: false, input: false },
+      country: { type: "string", required: false, input: false },
+    },
     expiresIn: 30 * DAY,
     updateAge: DAY,
     cookieCache: { enabled: true, maxAge: 5 * 60 },

@@ -309,6 +309,16 @@ export async function exportUsers(
   return rows.map(toRow);
 }
 
+export async function findUserRow(
+  id: string,
+  { now = new Date(), billingEnabled = env.BILLING_ENABLED } = {},
+) {
+  const [row] = await prisma.$queryRaw<RawRow[]>`
+    ${baseSql(now, billingEnabled)} SELECT * FROM "rows" WHERE "id" = ${id}
+  `;
+  return row ? toRow(row) : null;
+}
+
 export const USER_STATUS_LABELS: Record<UserStatus, string> = {
   TRIALING: "Trial",
   ACTIVE: "Active",

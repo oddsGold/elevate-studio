@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { Download } from "lucide-react";
+import Link from "next/link";
+import { Download, Eye } from "lucide-react";
 import {
   DEFAULT_USER_PAGE_SIZE,
   DEFAULT_USER_SORT,
@@ -11,7 +12,6 @@ import {
   userPlanLabel,
   userQueryParams,
   type UserRow,
-  type UserStatus,
 } from "@/server/modules/admin-users";
 import { PLAN_IDS, PLANS } from "@/shared/constants/plans";
 import { formatBytes } from "@/shared/lib/format";
@@ -21,6 +21,7 @@ import CrudTable from "@admin/components/crud/CrudTable";
 import CrudToolbar from "@admin/components/crud/CrudToolbar";
 import type { CrudColumn, FilterField } from "@admin/components/crud/types";
 import Badge from "@admin/components/ui/badge/Badge";
+import { STATUS_COLORS } from "@admin/components/users/status";
 import { can, requireAdmin } from "@admin/server/session";
 
 export const metadata: Metadata = { title: "Users" };
@@ -55,17 +56,8 @@ const COLUMNS: CrudColumn[] = [
   { label: "Storage", sort: "storage" },
   { label: "Signed up", sort: "created" },
   { label: "Last active", sort: "active" },
+  { label: "", className: "w-16" },
 ];
-
-const STATUS_COLORS: Record<UserStatus, "success" | "warning" | "error" | "info" | "light"> = {
-  TRIALING: "info",
-  ACTIVE: "success",
-  PAST_DUE: "error",
-  CANCELED: "warning",
-  EXPIRED: "light",
-  FREE_ACCESS: "info",
-  NONE: "light",
-};
 
 const dateFormat = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeZone: "UTC" });
 
@@ -81,11 +73,14 @@ function UserCells({ user }: { user: UserRow }) {
   const usage = usageText(user);
   const over = user.storageQuotaBytes !== null && user.storageUsedBytes > user.storageQuotaBytes;
   return (
-    <tr className="hover:bg-gray-50 dark:hover:bg-white/[0.02]">
+    <tr className="group relative cursor-pointer hover:bg-gray-50 dark:hover:bg-white/[0.02]">
       <td className="px-5 py-4">
-        <span className="text-theme-sm block font-medium text-gray-800 dark:text-white/90">
+        <Link
+          href={`/users/${user.id}`}
+          className="text-theme-sm group-hover:text-brand-500 dark:group-hover:text-brand-400 block font-medium text-gray-800 before:absolute before:inset-0 dark:text-white/90"
+        >
           {user.email}
-        </span>
+        </Link>
         <span className="text-theme-xs flex flex-wrap items-center gap-1.5 text-gray-500 dark:text-gray-400">
           {user.name && <span>{user.name}</span>}
           {!user.emailVerified && <span>Email not verified</span>}
@@ -124,6 +119,16 @@ function UserCells({ user }: { user: UserRow }) {
       </td>
       <td className="text-theme-sm px-5 py-4 whitespace-nowrap text-gray-500 dark:text-gray-400">
         {user.lastActiveAt ? dateFormat.format(user.lastActiveAt) : "Never"}
+      </td>
+      <td className="px-5 py-4 text-end">
+        <Link
+          href={`/users/${user.id}`}
+          title="View details"
+          aria-label={`View details of ${user.email}`}
+          className="group-hover:border-brand-500 group-hover:text-brand-500 relative z-10 inline-flex h-8 w-8 items-center justify-center rounded-lg border border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-400"
+        >
+          <Eye className="h-4 w-4" />
+        </Link>
       </td>
     </tr>
   );

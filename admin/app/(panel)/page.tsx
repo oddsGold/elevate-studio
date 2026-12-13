@@ -70,24 +70,28 @@ export default async function DashboardPage({ searchParams }: PageProps<"/">) {
               `${formatCount(users.admins)} of them admins`,
               `New: ${formatCount(users.newToday)} today · ${formatCount(users.new7)} in 7 days · ${formatCount(users.new30)} in 30 days`,
             ]}
+            hint="Every account in the platform, admins included. New means signed up today, in the last 7 or in the last 30 days (UTC)."
           />
           <MetricCard
             icon={Activity}
             label="Active in 7 days"
             value={formatCount(users.active7)}
             details={[`${formatCount(users.active30)} in 30 days`]}
+            hint="People who used the platform or the editor in the last 7 days: they opened it, stayed signed in or opened a project. Below — the same for 30 days."
           />
           <MetricCard
             icon={HardDrive}
             label="Storage"
             value={formatBytes(Number(storage.bytes))}
             details={[`R2 about ${formatCost(storage.r2MicroUsdPerMonth)} a month`]}
+            hint="Files of all users as the platform counts them: originals, proxies, thumbnails and covers. The R2 cost is an estimate — GB × $0.015 a month, without the free 10 GB and request fees."
           />
           <MetricCard
             icon={Cpu}
             label="Processing today"
             value={formatCost(processing.todayMicroUsd)}
             details={[`${formatCost(processing.last30MicroUsd)} in 30 days`]}
+            hint="An estimate of server video processing: job time × machine price — Runpod for proxies (about $0.34 an hour), Cloudflare for thumbnails and waveforms (about $0.13 an hour). Jobs count on the UTC day they started; machine start-up and idle time aren't included."
           />
         </div>
 
