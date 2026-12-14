@@ -234,3 +234,22 @@ describe("listGrants", () => {
     });
   });
 });
+
+describe("grants inside a transaction", () => {
+  it("rolls back a grant and a revoke with the caller's transaction", async () => {
+    const user = await createUser();
+    await grantAccess({ email: user.email, plan: "PLUS" }, START);
+
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await grantAccess({ email: user.email, plan: "PRO" }, at(DAY_MS), tx);
+        await revokeAccess(user.email, {}, at(DAY_MS), tx);
+        throw new Error("audit failed");
+      }),
+    ).rejects.toThrow("audit failed");
+
+    expect(await prisma.accessGrant.findMany()).toEqual([
+      expect.objectContaining({ planId: "PLUS", revokedAt: null }),
+    ]);
+  });
+});

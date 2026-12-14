@@ -35,6 +35,7 @@ erDiagram
     User ||--o{ UsageReset : "купівлі reset"
     User ||--o{ AiRun : ""
     User ||--o{ AccessGrant : "видав / зняв (адмін)"
+    User ||--o{ AdminUserNote : "нотатки адмінів"
 
     Project ||--o{ Asset : "файли"
     Project ||--o{ EditSession : "хто відкрив"
@@ -391,7 +392,9 @@ erDiagram
 - **`settleUsage`** — `UsageEntry DEBIT` на фактичну суму (собівартість / частка) у тиждень резерву (не в поточний), `usedMicroUsd += факт`, `heldMicroUsd −= amount` (якщо резерв ще не прострочився), hold → `SETTLED`. Повтор повертає той самий запис (unique `holdId`). Прострочений резерв усе одно списується — робота вже оплачена постачальнику; відмінений (`RELEASED`) → 409 `USAGE_HOLD_RELEASED`.
 - **`releaseUsage`** — `RELEASED`, `heldMicroUsd −= amount`; повтор нічого не змінює.
 - **`expireStaleHolds`** — Vercel Cron раз на годину (`GET /api/cron/usage`): прострочені резерви всіх користувачів → `EXPIRED`, `heldMicroUsd −=`; кожен тиждень — окрема транзакція з блокуванням його рядка, до 500 тижнів за прохід. Так на `/usage` не висять заморожені суми тих, хто давно не заходив. Повтор нічого не змінює; пізній `settleUsage` такого резерву все одно списує, а заморожене вдруге не знімає.
-- **`adjustUsage`** — ручна корекція адміном у поточному тижні: `UsageEntry ADJUSTMENT`, `usedMicroUsd += amount`; від'ємна сума — повернення, але не більше, ніж використано за тиждень (у запис іде фактична сума, запитана — у `units.requestedMicroUsd`); нічого не використано → 409 `NOTHING_TO_REFUND`. `units` — `reason`, `adminId`. Діє й при вимкненій оплаті. Маршрут і кнопка — разом з адмінкою (§9).
+- **`adjustUsage`** — ручна корекція адміном у поточному тижні: `UsageEntry ADJUSTMENT`, `usedMicroUsd += amount`; від'ємна сума — повернення, але не більше, ніж використано за тиждень (у запис іде фактична сума, запитана — у `units.requestedMicroUsd`); нічого не використано → 409 `NOTHING_TO_REFUND`. `units` — `reason`, `adminId`. Суму можна задати часткою тижня (`share`, від ліміту тижня). Діє й при вимкненій оплаті; для «без обмежень» — 409 `UNLIMITED`. Кнопка — в картці адмінки (А2.5).
+- **`freeUsageReset`** — безкоштовне скидання адміном (А2.5): те саме, що платний reset (`usedMicroUsd = 0`, `lastResetAt`, `UsageEntry RESET` з `units.before`), але без рядка `UsageReset` — у `units` `free: true`, `reason`, `adminId`. Нічого не використано → 409 `NOTHING_TO_RESET`; «без обмежень» → 409 `UNLIMITED`. Спільна частина з платним скиданням — `resetPeriod` у `ledger.ts`.
+- `adjustUsage`, `freeUsageReset`, `grantAccess`, `revokeAccess` приймають транзакцію (`db`), щоб дія адміна і запис у журнал дій були в одній транзакції (`runAdminAction`).
 
 **Задачі обробки** (код — `server/modules/processing/usage.ts`). Платить власник файлу (`ProcessingJob.userId` = `Asset.ownerId`), як і за сховище.
 - `claim` → резерв на кожну задачу (`jobId`, `projectId`), діє 3 год. Оцінка: `PROXY` / `PROXY_RANGE` — тривалість відео (фрагмента) × 1,5 секунди роботи на секунду відео, тривалість невідома — 1 год роботи; мініатюри й хвиля — 10 хв роботи. Попередній незакритий резерв тієї самої задачі (повторний `claim`) спершу знімається. Відмова (402: ліміт, немає підписки, прострочена оплата) → задача `FAILED` з кодом у `error` (`USAGE_LIMIT_REACHED` тощо), у відповідь `claim` не потрапляє.
@@ -548,7 +551,7 @@ Usage reset, як у Codex: обнуляє використане за пото�
 - Якщо людина вже платить — діє видача; функція видачі повертає `paidSubscription`, щоб адмін скасував платну підписку.
 - Зняття або кінець терміну — людина повертається до власної підписки, а без неї — як після скасування (§8.2): проєкти видно, нові проєкти й завантаження заблоковані, через 7 днів після `revokedAt` / `endsAt` файли видаляються, якщо не оформить підписку (✅ замовник, 2026-11-13). Фонова задача видалення має враховувати і ці дати.
 - Поки оплата вимкнена (`BILLING_ENABLED=false`), усі й так мають Max без блокувань — видача почне діяти, щойно оплату ввімкнуть.
-- Функції `grantAccess` / `revokeAccess` / `listGrants` — для адмінки; до неї — `pnpm access:grant <email> <PLUS|PRO|MAX|UNLIMITED> [--until YYYY-MM-DD] [--note "…"]`, `pnpm access:revoke <email>`, `pnpm access:list` (база — з `DATABASE_URL`).
+- Видати / змінити / зняти — в картці адмінки (А2.5, причина обов'язкова й іде в `note` видачі та в журнал дій); ті самі функції `grantAccess` / `revokeAccess` / `listGrants` — і в командах `pnpm access:grant <email> <PLUS|PRO|MAX|UNLIMITED> [--until YYYY-MM-DD] [--note "…"]`, `pnpm access:revoke <email>`, `pnpm access:list` (база — з `DATABASE_URL`; видача й зняття командою пишуться в журнал дій як «Command line»).
 - `/billing` при діючій видачі — «Plan … · provided by Elevate Studio, no payment needed» і дата кінця; `/usage` — як у всіх, для «без обмежень» — «no weekly limit».
 
 ## 9. Адмінка
@@ -560,6 +563,8 @@ Usage reset, як у Codex: обнуляє використане за пото�
 Ролі адмінки (А0.4): `AdminRole` — `name` (унікальна), `description`, `builtIn` (лише вбудована `Owner`, `id = owner`; створюється міграцією, а за потреби — кодом), `permissions` (масив ключів можливостей з `server/modules/admins/permissions.ts`; невідомі ключі ігноруються); `User.adminRoleId` → `AdminRole` (`onDelete: Restrict` — роль з адмінами не видаляється). Те саме стосується `pnpm auth:generate`: поле `adminRoleId` і зв'язок треба зберегти вручну.
 
 Журнал дій адмінів (А0.5): `AdminAuditEntry` (`admin_audit_entry`) — хто (`actorKind`: `ADMIN` / `SCRIPT` команда; суперадмін не пишеться зовсім; `actorId`, `actorEmail`, `actorName`, `actorRole` — знімок на момент дії, без FK, щоб запис пережив зняття адміна чи видалення акаунта), що (`action`, ключі з `server/modules/admin-audit/catalog.ts`), з ким (`targetType` `user` / `role`, `targetId`, `targetLabel`), `reason`, `details` (JSON: що було і що стало), `ipAddress`, `userAgent`, `createdAt`. Таблиця **лише дописується**: тригер `admin_audit_entry_append_only` (міграція `admin_audit`) відхиляє будь-який `UPDATE` / `DELETE`; `TRUNCATE` (тести) він не зупиняє. Індекси: час, адмін + час, дія + час, ціль + час (для історії людини в А2.4).
+
+Нотатки адмінів про людину (А2.4): `AdminUserNote` (`admin_user_note`) — `userId` (FK, `onDelete: Cascade`), автор — знімок без FK (`authorId`, `authorEmail`, `authorName`; суперадмін — «Superadmin» без пошти), `text` (до 2000 символів), `createdAt`; індекс `userId` + час. **Лише дописується**: тригер `admin_user_note_append_only` (міграція `admin_user_actions`) відхиляє `UPDATE` і прямий `DELETE`; видалення разом з акаунтом (каскад FK, `pg_trigger_depth() > 1`) дозволене. Журнал дій щодо людини — ті самі `AdminAuditEntry` з `targetType = user` і `targetId` (індекс ціль + час).
 
 Картка користувача (А2.3) окремих таблиць не має: читає `User`, `Account`, `Session` (з `city` / `country`), `Subscription`, `AccessGrant`, `TrialClaim` (зв'язані акаунти — той самий `cardFingerprint` або `whopMemberId`), `UsagePeriod`, `UsageEntry`, `UsageReset`, `Project`, `Asset`, `ProcessingJob`; нічого не пише (новий тиждень відкриває лише платформа).
 

@@ -28,6 +28,12 @@ function unitText(units: Prisma.JsonValue | null, key: string) {
   return typeof value === "string" ? value : null;
 }
 
+function unitFlag(units: Prisma.JsonValue | null, key: string) {
+  return Boolean(
+    units && typeof units === "object" && !Array.isArray(units) && units[key] === true,
+  );
+}
+
 function shareOf(amount: bigint, budget: bigint) {
   return budget > 0n ? Number(amount) / Number(budget) : null;
 }
@@ -111,6 +117,8 @@ async function usage(userId: string, now: Date) {
       costMicroUsd: entry.costMicroUsd,
       share: shareOf(entry.amountMicroUsd, entry.period.budgetMicroUsd),
       jobType: unitText(entry.units, "jobType"),
+      reason: unitText(entry.units, "reason"),
+      free: unitFlag(entry.units, "free"),
       assetName:
         unitText(entry.units, "assetName") ??
         (entry.jobId ? (names.get(entry.jobId) ?? null) : null),

@@ -4,6 +4,7 @@ import { USER_STATUS_LABELS } from "@/server/modules/admin-users";
 import type { UserBilling, UserCard } from "@/server/modules/admin-users/card";
 import ComponentCard from "@admin/components/common/ComponentCard";
 import Badge from "@admin/components/ui/badge/Badge";
+import AccessActions from "@admin/components/users/AccessActions";
 import { Cell, Fields, Note, SimpleTable } from "@admin/components/users/CardParts";
 import {
   formatDate,
@@ -80,9 +81,11 @@ function FreeAccess({ user }: { user: UserCard }) {
     <SimpleTable columns={["Plan", "From", "Until", "State", "Given by", "Note"]} empty="" compact>
       {user.grants.map((grant) => (
         <tr key={grant.id}>
-          <Cell>{grant.unlimited ? "Unlimited" : planName(grant.planId)}</Cell>
+          <Cell>{grantPlanLabel(grant)}</Cell>
           <Cell muted>{formatDate(grant.startsAt)}</Cell>
-          <Cell muted>{grant.endsAt ? formatDate(grant.endsAt) : "No end"}</Cell>
+          <Cell muted>
+            {grant.endsAt ? formatDate(new Date(grant.endsAt.getTime() - 1)) : "No end"}
+          </Cell>
           <Cell>
             <Badge
               size="sm"
@@ -149,7 +152,22 @@ function Trial({ user }: { user: UserCard }) {
   );
 }
 
-export default function OverviewTab({ user, billing }: { user: UserCard; billing: UserBilling }) {
+const PAYING_STATUSES = ["TRIALING", "ACTIVE", "PAST_DUE"];
+
+function grantPlanLabel(grant: UserCard["grants"][number]) {
+  return grant.unlimited ? "Unlimited" : planName(grant.planId);
+}
+
+export default function OverviewTab({
+  user,
+  billing,
+  canManageAccess,
+}: {
+  user: UserCard;
+  billing: UserBilling;
+  canManageAccess: boolean;
+}) {
+  const activeGrant = user.grants.find((grant) => grant.state === "ACTIVE");
   return (
     <div className="grid gap-6 xl:grid-cols-2">
       <ComponentCard title="Profile">
@@ -174,10 +192,19 @@ export default function OverviewTab({ user, billing }: { user: UserCard; billing
       <ComponentCard title="Subscription">
         <Subscription user={user} billing={billing} />
       </ComponentCard>
-      <ComponentCard title="Free access">
+      <ComponentCard title="Free access" className="xl:col-span-2">
+        {canManageAccess && (
+          <AccessActions
+            userId={user.id}
+            email={user.email}
+            emailVerified={user.emailVerified}
+            activePlan={activeGrant ? grantPlanLabel(activeGrant) : null}
+            paysForSubscription={PAYING_STATUSES.includes(user.subscription?.status ?? "")}
+          />
+        )}
         <FreeAccess user={user} />
       </ComponentCard>
-      <ComponentCard title="Trial and linked accounts">
+      <ComponentCard title="Trial and linked accounts" className="xl:col-span-2">
         <Trial user={user} />
       </ComponentCard>
     </div>
