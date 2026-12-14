@@ -3,6 +3,7 @@ import { formatCost } from "@admin/components/dashboard/format";
 import ComponentCard from "@admin/components/common/ComponentCard";
 import Badge from "@admin/components/ui/badge/Badge";
 import { Cell, Fields, Note, SimpleTable } from "@admin/components/users/CardParts";
+import UsageActions from "@admin/components/users/UsageActions";
 import { formatDate, formatDateTime, formatShare, planName } from "@admin/components/users/format";
 
 const ENTRY_KINDS: Record<string, string> = {
@@ -24,7 +25,15 @@ const RESET_STATUSES: Record<string, string> = {
 
 const cost = (microUsd: bigint | null) => (microUsd === null ? "—" : formatCost(Number(microUsd)));
 
-export default function UsageTab({ user }: { user: UserCard }) {
+export default function UsageTab({
+  user,
+  canAdjust,
+  canReset,
+}: {
+  user: UserCard;
+  canAdjust: boolean;
+  canReset: boolean;
+}) {
   const { week, weeks, entries, resets, resetsInStock } = user.usage;
   return (
     <div className="space-y-6">
@@ -32,17 +41,28 @@ export default function UsageTab({ user }: { user: UserCard }) {
         {user.unlimited ? (
           <Note>Unlimited free access — the weekly limit doesn&apos;t apply.</Note>
         ) : week ? (
-          <Fields
-            items={[
-              ["Week", `${formatDateTime(week.startsAt)} – ${formatDateTime(week.endsAt)}`],
-              ["Used", `${formatShare(week.usedShare)} of the limit`],
-              ["Limit", cost(week.budgetMicroUsd)],
-              ["Spent", cost(week.usedMicroUsd)],
-              ["Reserved for running work", cost(week.heldMicroUsd)],
-              ["Last reset", formatDateTime(week.lastResetAt)],
-              ["Resets in stock", String(resetsInStock)],
-            ]}
-          />
+          <>
+            <Fields
+              items={[
+                ["Week", `${formatDateTime(week.startsAt)} – ${formatDateTime(week.endsAt)}`],
+                ["Used", `${formatShare(week.usedShare)} of the limit`],
+                ["Limit", cost(week.budgetMicroUsd)],
+                ["Spent", cost(week.usedMicroUsd)],
+                ["Reserved for running work", cost(week.heldMicroUsd)],
+                ["Last reset", formatDateTime(week.lastResetAt)],
+                ["Resets in stock", String(resetsInStock)],
+              ]}
+            />
+            {(canAdjust || canReset) && (
+              <UsageActions
+                userId={user.id}
+                budgetMicroUsd={Number(week.budgetMicroUsd)}
+                usedMicroUsd={Number(week.usedMicroUsd)}
+                canAdjust={canAdjust}
+                canReset={canReset}
+              />
+            )}
+          </>
         ) : (
           <Note>
             No week is open right now. With an active plan, the next one opens when the user comes
@@ -86,8 +106,15 @@ export default function UsageTab({ user }: { user: UserCard }) {
                 {entry.type === "DEBIT"
                   ? (ENTRY_KINDS[entry.kind ?? ""] ?? entry.kind ?? "Charge")
                   : entry.type === "RESET"
-                    ? "Reset"
+                    ? entry.free
+                      ? "Free reset"
+                      : "Reset"
                     : "Correction"}
+                {entry.reason && (
+                  <span className="text-theme-xs block text-gray-500 dark:text-gray-400">
+                    {entry.reason}
+                  </span>
+                )}
               </Cell>
               <Cell muted>{entry.assetName ?? "—"}</Cell>
               <Cell muted>{formatShare(entry.share)}</Cell>

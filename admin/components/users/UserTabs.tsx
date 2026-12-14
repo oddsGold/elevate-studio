@@ -7,6 +7,8 @@ export const USER_TABS = [
   { key: "payments", label: "Payments" },
   { key: "storage", label: "Storage" },
   { key: "processing", label: "Processing" },
+  { key: "notes", label: "Notes" },
+  { key: "activity", label: "Activity" },
 ] as const;
 
 export type UserTab = (typeof USER_TABS)[number]["key"];
@@ -16,10 +18,18 @@ export function userTabOf(value: string | string[] | undefined): UserTab {
   return USER_TABS.find((item) => item.key === tab)?.key ?? "overview";
 }
 
-export default function UserTabs({ userId, active }: { userId: string; active: UserTab }) {
+export default function UserTabs({
+  userId,
+  active,
+  hidden = [],
+}: {
+  userId: string;
+  active: UserTab;
+  hidden?: UserTab[];
+}) {
   return (
     <nav className="flex [scrollbar-width:none] gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--color-gray-200)] dark:shadow-[inset_0_-1px_0_var(--color-gray-800)]">
-      {USER_TABS.map((tab) => (
+      {USER_TABS.filter((tab) => !hidden.includes(tab.key)).map((tab) => (
         <Link
           key={tab.key}
           href={tab.key === "overview" ? `/users/${userId}` : `/users/${userId}?tab=${tab.key}`}

@@ -8,15 +8,15 @@ export const PERMISSION_GROUPS = [
     permissions: [
       { key: "users.view", label: "See users and their details" },
       { key: "users.export", label: "Export users to CSV" },
-      { key: "users.notes", label: "Write notes about a user", soon: true },
+      { key: "users.notes", label: "Write notes about a user" },
     ],
   },
   {
     name: "Usage and access",
     permissions: [
-      { key: "usage.adjust", label: "Correct the weekly usage", soon: true },
-      { key: "usage.freeReset", label: "Give a free usage reset", soon: true },
-      { key: "access.manage", label: "Give and take free access", soon: true },
+      { key: "usage.adjust", label: "Correct the weekly usage" },
+      { key: "usage.freeReset", label: "Give a free usage reset" },
+      { key: "access.manage", label: "Give and take free access" },
     ],
   },
   {

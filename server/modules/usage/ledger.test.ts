@@ -8,7 +8,14 @@ import {
   weeklyBudgetMicroUsd,
 } from "@/shared/constants/plans";
 import { createUser, resetDatabase } from "@/test/db";
-import { adjustUsage, expireStaleHolds, releaseUsage, reserveUsage, settleUsage } from "./ledger";
+import {
+  adjustUsage,
+  expireStaleHolds,
+  freeUsageReset,
+  releaseUsage,
+  reserveUsage,
+  settleUsage,
+} from "./ledger";
 import { currentUsagePeriod, WEEK_MS } from "./period";
 
 const billing = vi.hoisted(() => ({ enabled: true }));
@@ -515,5 +522,104 @@ describe("adjustUsage", () => {
       status: 402,
       details: { code: "SUBSCRIPTION_REQUIRED" },
     });
+  });
+});
+
+describe("adjustUsage by share", () => {
+  it("turns a share of the week into an amount", async () => {
+    const user = await subscriber();
+    await useUpTo(user.id, BUDGET / 2n);
+
+    const entry = await adjustUsage(
+      { userId: user.id, share: -0.2, reason: "Proxy failed", adminId: "admin-1" },
+      NOW,
+    );
+
+    const amount = -BigInt(Math.round(Number(BUDGET) * 0.2));
+    expect(entry).toMatchObject({
+      type: "ADJUSTMENT",
+      amountMicroUsd: amount,
+      usedAfterMicroUsd: BUDGET / 2n + amount,
+      period: { budgetMicroUsd: BUDGET },
+    });
+  });
+
+  it("runs inside the caller's transaction and rolls back with it", async () => {
+    const user = await subscriber();
+    await useUpTo(user.id, 1_000_000n);
+
+    await expect(
+      prisma.$transaction(async (tx) => {
+        await adjustUsage(
+          { userId: user.id, amountMicroUsd: -500_000, reason: "Test", adminId: "admin-1" },
+          NOW,
+          tx,
+        );
+        throw new Error("audit failed");
+      }),
+    ).rejects.toThrow("audit failed");
+
+    expect((await freshWeek(user.id)).usedMicroUsd).toBe(1_000_000n);
+    expect(await prisma.usageEntry.count()).toBe(0);
+  });
+
+  it("refuses unlimited access", async () => {
+    const user = await createUser();
+    await prisma.accessGrant.create({
+      data: { email: user.email, planId: "MAX", unlimited: true, startsAt: ANCHOR },
+    });
+
+    await expect(
+      adjustUsage({ userId: user.id, share: 0.1, reason: "Test", adminId: "admin-1" }, NOW),
+    ).rejects.toMatchObject({ status: 409, details: { code: "UNLIMITED" } });
+  });
+});
+
+describe("freeUsageReset", () => {
+  const reset = (userId: string, reason = "Our proxy failed") =>
+    freeUsageReset({ userId, reason, adminId: "admin-1" }, NOW);
+
+  it("clears the week and keeps what was used before, like a paid reset", async () => {
+    const user = await subscriber();
+    const hold = await reserve(user.id, "PROXY", 220_000);
+    await settleUsage(hold.id, { costMicroUsd: 220_000 });
+    await adjustUsage(
+      { userId: user.id, amountMicroUsd: 1_000, reason: "Test", adminId: "admin-1" },
+      NOW,
+    );
+
+    const entry = await reset(user.id);
+
+    expect(entry).toMatchObject({
+      type: "RESET",
+      amountMicroUsd: -276_000n,
+      usedAfterMicroUsd: 0n,
+      units: {
+        free: true,
+        reason: "Our proxy failed",
+        adminId: "admin-1",
+        before: { PROXY: "275000", ADJUSTMENT: "1000" },
+      },
+    });
+    expect(await freshWeek(user.id)).toMatchObject({ usedMicroUsd: 0n, lastResetAt: NOW });
+    expect(await prisma.usageReset.count()).toBe(0);
+  });
+
+  it("refuses a week with nothing used", async () => {
+    const user = await subscriber();
+
+    await expect(reset(user.id)).rejects.toMatchObject({
+      status: 409,
+      details: { code: "NOTHING_TO_RESET" },
+    });
+    expect(await prisma.usageEntry.count()).toBe(0);
+  });
+
+  it("needs a reason", async () => {
+    const user = await subscriber();
+    await useUpTo(user.id, 1_000n);
+
+    await expect(reset(user.id, " ")).rejects.toBeInstanceOf(RangeError);
+    expect((await freshWeek(user.id)).usedMicroUsd).toBe(1_000n);
   });
 });

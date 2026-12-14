@@ -1,5 +1,5 @@
 import "server-only";
-import { prisma } from "@/server/db";
+import { inTransaction, prisma, type Db } from "@/server/db";
 import { env } from "@/server/env";
 import type { Prisma, UsagePeriod } from "@/server/generated/prisma/client";
 import { conflict, notFound, paymentRequired } from "@/server/http/errors";
@@ -24,7 +24,12 @@ export type UsageSettlement = {
 
 export type UsageAdjustment = {
   userId: string;
-  amountMicroUsd: number;
+  reason: string;
+  adminId: string;
+} & ({ amountMicroUsd: number } | { share: number });
+
+export type FreeUsageReset = {
+  userId: string;
   reason: string;
   adminId: string;
 };
@@ -216,6 +221,43 @@ export async function expireStaleHolds(now = new Date()) {
   return { expired, weeks: weeks.length };
 }
 
+async function resetPeriod(
+  tx: Tx,
+  {
+    userId,
+    periodId,
+    units,
+    now,
+  }: { userId: string; periodId: string; units: Prisma.InputJsonObject; now: Date },
+) {
+  const { usedMicroUsd } = await tx.usagePeriod.findUniqueOrThrow({ where: { id: periodId } });
+  const totals = await tx.usageEntry.groupBy({
+    by: ["type", "kind"],
+    where: { periodId, type: { in: ["DEBIT", "ADJUSTMENT"] } },
+    _sum: { amountMicroUsd: true },
+  });
+  const before: Record<string, string> = {};
+  for (const { type, kind, _sum } of totals) {
+    const key = type === "DEBIT" && kind ? kind : "ADJUSTMENT";
+    before[key] = String(BigInt(before[key] ?? 0) + (_sum.amountMicroUsd ?? 0n));
+  }
+  await tx.usagePeriod.update({
+    where: { id: periodId },
+    data: { usedMicroUsd: 0n, lastResetAt: now },
+  });
+  return tx.usageEntry.create({
+    data: {
+      userId,
+      periodId,
+      type: "RESET",
+      amountMicroUsd: -usedMicroUsd,
+      usedAfterMicroUsd: 0n,
+      units: { ...units, before },
+    },
+    include: { period: { select: { budgetMicroUsd: true } } },
+  });
+}
+
 export async function applyUsageReset(resetId: string, periodId: string, now = new Date()) {
   return prisma.$transaction(async (tx) => {
     await lockPeriod(tx, periodId);
@@ -223,30 +265,11 @@ export async function applyUsageReset(resetId: string, periodId: string, now = n
     const reset = await tx.usageReset.findUniqueOrThrow({ where: { id: resetId } });
     if (reset.status !== "PAID" || (reset.expiresAt && reset.expiresAt <= now)) return false;
 
-    const { usedMicroUsd } = await tx.usagePeriod.findUniqueOrThrow({ where: { id: periodId } });
-    const totals = await tx.usageEntry.groupBy({
-      by: ["type", "kind"],
-      where: { periodId, type: { in: ["DEBIT", "ADJUSTMENT"] } },
-      _sum: { amountMicroUsd: true },
-    });
-    const before: Record<string, string> = {};
-    for (const { type, kind, _sum } of totals) {
-      const key = type === "DEBIT" && kind ? kind : "ADJUSTMENT";
-      before[key] = String(BigInt(before[key] ?? 0) + (_sum.amountMicroUsd ?? 0n));
-    }
-    await tx.usagePeriod.update({
-      where: { id: periodId },
-      data: { usedMicroUsd: 0n, lastResetAt: now },
-    });
-    await tx.usageEntry.create({
-      data: {
-        userId: reset.userId,
-        periodId,
-        type: "RESET",
-        amountMicroUsd: -usedMicroUsd,
-        usedAfterMicroUsd: 0n,
-        units: { resetId, paymentId: reset.providerPaymentId, before },
-      },
+    await resetPeriod(tx, {
+      userId: reset.userId,
+      periodId,
+      units: { resetId, paymentId: reset.providerPaymentId },
+      now,
     });
     await tx.usageReset.update({
       where: { id: resetId },
@@ -256,38 +279,74 @@ export async function applyUsageReset(resetId: string, periodId: string, now = n
   });
 }
 
-export async function adjustUsage(adjustment: UsageAdjustment, now = new Date()) {
-  const { userId, amountMicroUsd, adminId } = adjustment;
-  const reason = adjustment.reason.trim();
+async function adminWeekOf(userId: string, now: Date) {
+  const { period, unlimited } = await usagePeriodOf(userId, now);
+  if (unlimited) {
+    throw conflict("The weekly limit doesn't apply to unlimited access", { code: "UNLIMITED" });
+  }
+  return period;
+}
+
+function adminNote(reason: string, adminId: string) {
+  const text = reason.trim();
+  if (!text || !adminId) throw new RangeError("An admin change needs a reason and an admin");
+  return text;
+}
+
+export async function adjustUsage(adjustment: UsageAdjustment, now = new Date(), db: Db = prisma) {
+  const { userId, adminId } = adjustment;
+  const reason = adminNote(adjustment.reason, adminId);
+  const period = await adminWeekOf(userId, now);
+  const amountMicroUsd =
+    "share" in adjustment
+      ? Math.round(Number(period.budgetMicroUsd) * adjustment.share)
+      : adjustment.amountMicroUsd;
   if (!Number.isSafeInteger(amountMicroUsd) || amountMicroUsd === 0) {
     throw new RangeError(`Invalid usage adjustment: ${amountMicroUsd}`);
   }
-  if (!reason || !adminId) throw new RangeError("A usage adjustment needs a reason and an admin");
-  const {
-    period: { id: periodId },
-  } = await usagePeriodOf(userId, now);
 
-  return prisma.$transaction(async (tx) => {
-    await lockPeriod(tx, periodId);
-    const { usedMicroUsd } = await tx.usagePeriod.findUniqueOrThrow({ where: { id: periodId } });
+  return inTransaction(db, async (tx) => {
+    await lockPeriod(tx, period.id);
+    const { usedMicroUsd } = await tx.usagePeriod.findUniqueOrThrow({ where: { id: period.id } });
     const requested = BigInt(amountMicroUsd);
     const applied = requested < -usedMicroUsd ? -usedMicroUsd : requested;
     if (applied === 0n) {
       throw conflict("Nothing was used this week", { code: "NOTHING_TO_REFUND" });
     }
-    const period = await tx.usagePeriod.update({
-      where: { id: periodId },
+    const updated = await tx.usagePeriod.update({
+      where: { id: period.id },
       data: { usedMicroUsd: { increment: applied } },
     });
     return tx.usageEntry.create({
       data: {
         userId,
-        periodId,
+        periodId: period.id,
         type: "ADJUSTMENT",
         amountMicroUsd: applied,
-        usedAfterMicroUsd: period.usedMicroUsd,
+        usedAfterMicroUsd: updated.usedMicroUsd,
         units: { reason, adminId, requestedMicroUsd: amountMicroUsd },
       },
+      include: { period: { select: { budgetMicroUsd: true } } },
+    });
+  });
+}
+
+export async function freeUsageReset(reset: FreeUsageReset, now = new Date(), db: Db = prisma) {
+  const { userId, adminId } = reset;
+  const reason = adminNote(reset.reason, adminId);
+  const period = await adminWeekOf(userId, now);
+
+  return inTransaction(db, async (tx) => {
+    await lockPeriod(tx, period.id);
+    const { usedMicroUsd } = await tx.usagePeriod.findUniqueOrThrow({ where: { id: period.id } });
+    if (usedMicroUsd === 0n) {
+      throw conflict("Nothing was used this week", { code: "NOTHING_TO_RESET" });
+    }
+    return resetPeriod(tx, {
+      userId,
+      periodId: period.id,
+      units: { free: true, reason, adminId },
+      now,
     });
   });
 }

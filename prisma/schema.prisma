@@ -45,6 +45,7 @@ model User {
   grantsCreated       AccessGrant[]     @relation("AccessGrantCreator")
   grantsRevoked       AccessGrant[]     @relation("AccessGrantRevoker")
   activityDays        UserActivityDay[]
+  adminNotes          AdminUserNote[]
 
   @@unique([email])
   @@index([adminRoleId])
@@ -101,6 +102,20 @@ model AdminRole {
 enum AdminActorKind {
   ADMIN
   SCRIPT
+}
+
+model AdminUserNote {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  authorId    String?
+  authorEmail String?
+  authorName  String   @default("")
+  text        String
+  createdAt   DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@map("admin_user_note")
 }
 
 model AdminAuditEntry {

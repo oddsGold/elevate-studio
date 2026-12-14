@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import { prisma } from "@/server/db";
+import { recordAudit, SCRIPT_ACTOR } from "@/server/modules/admin-audit";
 import {
   GRANT_PLANS,
   grantAccess,
@@ -7,6 +8,7 @@ import {
   revokeAccess,
   type GrantPlan,
 } from "@/server/modules/grants";
+import { PLANS, type PlanId } from "@/shared/constants/plans";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -17,6 +19,10 @@ const USAGE = `Usage:
 
 function lastDayOf(endsAt: Date) {
   return new Date(endsAt.getTime() - 1).toISOString().slice(0, 10);
+}
+
+function planLabel(plan: string) {
+  return plan === "UNLIMITED" ? "Unlimited" : (PLANS[plan as PlanId]?.name ?? plan);
 }
 
 function isGrantPlan(value: string | undefined): value is GrantPlan {
@@ -41,11 +47,24 @@ async function main() {
   const plan = positionals[2]?.toUpperCase();
 
   if (command === "grant" && email && isGrantPlan(plan)) {
-    const result = await grantAccess({
-      email,
-      plan,
-      endsAt: untilOf(values.until),
-      note: values.note,
+    const endsAt = untilOf(values.until);
+    const result = await prisma.$transaction(async (db) => {
+      const granted = await grantAccess({ email, plan, endsAt, note: values.note }, new Date(), db);
+      await recordAudit(db, {
+        actor: SCRIPT_ACTOR,
+        action: "access.grant",
+        target: granted.userId
+          ? { type: "user", id: granted.userId, label: granted.grant.email }
+          : undefined,
+        reason: values.note?.trim() || null,
+        details: {
+          email: granted.grant.email,
+          plan: planLabel(plan),
+          until: endsAt ? lastDayOf(endsAt) : "No end",
+          ...(granted.replaced && { replaced: "The earlier free access" }),
+        },
+      });
+      return granted;
     });
     console.log(`Granted ${plan} to ${result.grant.email}`);
     if (result.replaced) console.log("The previous grant for this email was revoked.");
@@ -57,7 +76,24 @@ async function main() {
   }
 
   if (command === "revoke" && email) {
-    const grant = await revokeAccess(email);
+    const grant = await prisma.$transaction(async (db) => {
+      const revoked = await revokeAccess(email, {}, new Date(), db);
+      const user = await db.user.findUnique({
+        where: { email: revoked.email },
+        select: { id: true },
+      });
+      await recordAudit(db, {
+        actor: SCRIPT_ACTOR,
+        action: "access.revoke",
+        target: user ? { type: "user", id: user.id, label: revoked.email } : undefined,
+        details: {
+          email: revoked.email,
+          plan: planLabel(revoked.unlimited ? "UNLIMITED" : revoked.planId),
+          until: revoked.endsAt ? lastDayOf(revoked.endsAt) : "No end",
+        },
+      });
+      return revoked;
+    });
     console.log(`Revoked access for ${grant.email}`);
     return;
   }

@@ -111,3 +111,23 @@ describe("admin activity log", () => {
     expect(requestInfo(null)).toEqual({ ipAddress: null, userAgent: null });
   });
 });
+
+describe("activity about one user", () => {
+  it("lists only the entries about that user", async () => {
+    const target = (id: string) => ({ type: "user" as const, id, label: `${id}@example.com` });
+    await recordAudit(prisma, { actor: ann, action: "usage.freeReset", target: target("u1") });
+    await recordAudit(prisma, { actor: bob, action: "access.grant", target: target("u2") });
+    await recordAudit(prisma, {
+      actor: ann,
+      action: "role.create",
+      target: { type: "role", id: "u1", label: "Role" },
+    });
+
+    const { entries, total } = await listAuditEntries({ userId: "u1" });
+
+    expect(total).toBe(1);
+    expect(entries).toEqual([
+      expect.objectContaining({ action: "usage.freeReset", targetId: "u1" }),
+    ]);
+  });
+});

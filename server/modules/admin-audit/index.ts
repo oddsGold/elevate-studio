@@ -1,5 +1,5 @@
 import "server-only";
-import { prisma } from "@/server/db";
+import { prisma, type Db } from "@/server/db";
 import type { AdminActorKind, Prisma } from "@/server/generated/prisma/client";
 import { badRequest } from "@/server/http/errors";
 import {
@@ -11,7 +11,7 @@ import {
   type ReasonRule,
 } from "./catalog";
 
-export type Db = Prisma.TransactionClient | typeof prisma;
+export type { Db };
 
 export type AuditActor = {
   kind: AdminActorKind;
@@ -86,6 +86,7 @@ export type AuditFilters = {
   from?: string;
   to?: string;
   q?: string;
+  userId?: string;
   page?: number;
 };
 
@@ -123,6 +124,7 @@ export function auditWhere(filters: AuditFilters): Prisma.AdminAuditEntryWhereIn
   const to = dayStart(filters.to);
   const q = filters.q?.trim();
   return {
+    ...(filters.userId && { targetType: "user", targetId: filters.userId }),
     ...actorWhere(filters.actor),
     ...actionWhere(filters.action),
     ...((from || to) && {

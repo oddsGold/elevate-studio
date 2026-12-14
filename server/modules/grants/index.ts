@@ -1,6 +1,6 @@
 import "server-only";
 import { z } from "zod";
-import { prisma } from "@/server/db";
+import { inTransaction, prisma, type Db } from "@/server/db";
 import type { AccessGrant, Prisma } from "@/server/generated/prisma/client";
 import { badRequest, notFound } from "@/server/http/errors";
 import { PLAN_IDS, type PlanId } from "@/shared/constants/plans";
@@ -59,8 +59,8 @@ export function activeGrant(email: string, now = new Date()) {
   });
 }
 
-async function paidSubscriptionOf(email: string) {
-  const user = await prisma.user.findUnique({
+async function paidSubscriptionOf(email: string, db: Db) {
+  const user = await db.user.findUnique({
     where: { email },
     select: { id: true, subscription: { select: { status: true } } },
   });
@@ -70,13 +70,13 @@ async function paidSubscriptionOf(email: string) {
   };
 }
 
-export async function grantAccess(input: GrantInput, now = new Date()) {
+export async function grantAccess(input: GrantInput, now = new Date(), db: Db = prisma) {
   const email = emailOf(input.email);
   const plan = planSchema.parse(input.plan);
   if (input.endsAt && input.endsAt <= now) throw badRequest("End date must be in the future");
   const unlimited = plan === "UNLIMITED";
 
-  const { grant, replaced } = await prisma.$transaction(async (tx) => {
+  const { grant, replaced } = await inTransaction(db, async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`access_grant:${email}`}))`;
     const { count } = await tx.accessGrant.updateMany({
       where: { email, ...activeWhere(now) },
@@ -96,16 +96,17 @@ export async function grantAccess(input: GrantInput, now = new Date()) {
     return { grant, replaced: count > 0 };
   });
 
-  return { grant, replaced, ...(await paidSubscriptionOf(email)) };
+  return { grant, replaced, ...(await paidSubscriptionOf(email, db)) };
 }
 
 export async function revokeAccess(
   email: string,
   { byUserId = null }: { byUserId?: string | null } = {},
   now = new Date(),
+  db: Db = prisma,
 ) {
   const address = emailOf(email);
-  const revoked = await prisma.accessGrant.updateManyAndReturn({
+  const revoked = await db.accessGrant.updateManyAndReturn({
     where: { email: address, ...activeWhere(now) },
     data: { revokedAt: now, revokedById: byUserId },
   });
