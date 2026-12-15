@@ -5,6 +5,7 @@ import type { UserBilling, UserCard } from "@/server/modules/admin-users/card";
 import ComponentCard from "@admin/components/common/ComponentCard";
 import Badge from "@admin/components/ui/badge/Badge";
 import AccessActions from "@admin/components/users/AccessActions";
+import AccountActions, { type AccountPermissions } from "@admin/components/users/AccountActions";
 import { Cell, Fields, Note, SimpleTable } from "@admin/components/users/CardParts";
 import {
   formatDate,
@@ -152,6 +153,35 @@ function Trial({ user }: { user: UserCard }) {
   );
 }
 
+function Account({ user }: { user: UserCard }) {
+  const block = user.block;
+  const items: [string, ReactNode][] = [
+    [
+      "State",
+      block ? (
+        <Badge key="state" size="sm" color="error">
+          {block.until
+            ? `Blocked until ${formatDate(new Date(block.until.getTime() - 1))}`
+            : "Blocked"}
+        </Badge>
+      ) : (
+        "Can sign in"
+      ),
+    ],
+    ["Signed in on", user.sessions.length === 1 ? "1 device" : `${user.sessions.length} devices`],
+  ];
+  if (block) {
+    items.push(
+      ["Blocked on", formatDateTime(block.at)],
+      ["Blocked by", block.by ?? "Superadmin"],
+      ["Reason", block.reason ?? "—"],
+    );
+  }
+  if (user.admin)
+    items.push(["Blocking", "Admins can't be blocked. Remove them from the admins first."]);
+  return <Fields items={items} />;
+}
+
 const PAYING_STATUSES = ["TRIALING", "ACTIVE", "PAST_DUE"];
 
 function grantPlanLabel(grant: UserCard["grants"][number]) {
@@ -162,12 +192,15 @@ export default function OverviewTab({
   user,
   billing,
   canManageAccess,
+  account,
 }: {
   user: UserCard;
   billing: UserBilling;
   canManageAccess: boolean;
+  account: AccountPermissions;
 }) {
   const activeGrant = user.grants.find((grant) => grant.state === "ACTIVE");
+  const paysForSubscription = PAYING_STATUSES.includes(user.subscription?.status ?? "");
   return (
     <div className="grid gap-6 xl:grid-cols-2">
       <ComponentCard title="Profile">
@@ -192,6 +225,21 @@ export default function OverviewTab({
       <ComponentCard title="Subscription">
         <Subscription user={user} billing={billing} />
       </ComponentCard>
+      <ComponentCard title="Account" className="xl:col-span-2">
+        {Object.values(account).some(Boolean) && (
+          <AccountActions
+            userId={user.id}
+            email={user.email}
+            emailVerified={user.emailVerified}
+            admin={user.admin}
+            blocked={user.blocked}
+            sessions={user.sessions.length}
+            paysForSubscription={paysForSubscription}
+            can={account}
+          />
+        )}
+        <Account user={user} />
+      </ComponentCard>
       <ComponentCard title="Free access" className="xl:col-span-2">
         {canManageAccess && (
           <AccessActions
@@ -199,7 +247,7 @@ export default function OverviewTab({
             email={user.email}
             emailVerified={user.emailVerified}
             activePlan={activeGrant ? grantPlanLabel(activeGrant) : null}
-            paysForSubscription={PAYING_STATUSES.includes(user.subscription?.status ?? "")}
+            paysForSubscription={paysForSubscription}
           />
         )}
         <FreeAccess user={user} />

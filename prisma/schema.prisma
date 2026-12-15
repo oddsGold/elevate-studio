@@ -18,6 +18,10 @@ model User {
   role             String         @default("USER")
   twoFactorEnabled Boolean        @default(false)
   lastSignInAt     DateTime?
+  blockedAt        DateTime?
+  blockedUntil     DateTime?
+  blockReason      String?
+  blockedById      String?
   adminRoleId      String?
   adminRole        AdminRole?     @relation(fields: [adminRoleId], references: [id], onDelete: Restrict)
   sessions         Session[]

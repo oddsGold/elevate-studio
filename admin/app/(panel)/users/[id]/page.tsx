@@ -57,6 +57,13 @@ async function UserCard({
             user={user}
             billing={billing}
             canManageAccess={can(admin, "access.manage")}
+            account={{
+              verifyEmail: can(admin, "account.verifyEmail"),
+              changeEmail: can(admin, "account.changeEmail"),
+              passwordReset: can(admin, "account.passwordReset"),
+              signOut: can(admin, "account.signOut"),
+              block: can(admin, "account.block"),
+            }}
           />
         )}
         {tab === "sessions" && <SessionsTab user={user} />}

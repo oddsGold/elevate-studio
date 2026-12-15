@@ -22,11 +22,11 @@ export const PERMISSION_GROUPS = [
   {
     name: "Account",
     permissions: [
-      { key: "account.verifyEmail", label: "Mark the email as verified", soon: true },
-      { key: "account.passwordReset", label: "Send a password reset email", soon: true },
-      { key: "account.signOut", label: "Sign the user out of all devices", soon: true },
-      { key: "account.block", label: "Block and unblock", soon: true },
-      { key: "account.changeEmail", label: "Change the user's email", soon: true },
+      { key: "account.verifyEmail", label: "Mark the email as verified" },
+      { key: "account.passwordReset", label: "Send a password reset email" },
+      { key: "account.signOut", label: "Sign the user out of all devices" },
+      { key: "account.block", label: "Block and unblock" },
+      { key: "account.changeEmail", label: "Change the user's email" },
       { key: "account.delete", label: "Delete the account with its files", soon: true },
     ],
   },

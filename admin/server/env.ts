@@ -2,6 +2,11 @@ import "server-only";
 import { z } from "zod";
 
 const schema = z.object({
+  PLATFORM_URL: z
+    .string()
+    .optional()
+    .transform((value) => value || undefined)
+    .pipe(z.url().optional()),
   ADMIN_ROOT_TOTP_SECRET: z
     .string()
     .optional()

@@ -218,6 +218,23 @@ describe("listUsers", () => {
     expect(await emails({ overStorage: true })).toEqual(["full@example.com"]);
   });
 
+  it("finds blocked people while the block lasts", async () => {
+    const blocked = await createUser({ email: "blocked@example.com" });
+    const ended = await createUser({ email: "ended@example.com" });
+    await createUser({ email: "free@example.com" });
+    await prisma.user.update({ where: { id: blocked.id }, data: { blockedAt: daysAgo(2) } });
+    await prisma.user.update({
+      where: { id: ended.id },
+      data: { blockedAt: daysAgo(5), blockedUntil: daysAgo(1) },
+    });
+
+    expect(await emails({ blocked: true })).toEqual(["blocked@example.com"]);
+    const { users } = await listUsers({}, options);
+    expect(users.filter((user) => user.blocked).map((user) => user.email)).toEqual([
+      "blocked@example.com",
+    ]);
+  });
+
   it("sorts and pages the list", async () => {
     for (const [index, bytes] of [3n, 1n, 2n].entries()) {
       await createUser({ email: `u${index}@example.com`, storageUsedBytes: bytes });
@@ -254,6 +271,7 @@ describe("parseUserQuery", () => {
       to: undefined,
       nearLimit: true,
       overStorage: undefined,
+      blocked: undefined,
       sort: "-created",
       pageSize: 50,
       page: 1,
@@ -265,6 +283,7 @@ describe("parseUserQuery", () => {
       q: "x",
       plan: "PLUS,NONE",
       over: "1",
+      blocked: "1",
       sort: "storage",
       page: "3",
     });

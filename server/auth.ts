@@ -5,6 +5,7 @@ import { nextCookies } from "better-auth/next-js";
 import { captcha, magicLink } from "better-auth/plugins";
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
+import { BLOCKED_MESSAGE, isBlocked } from "@/server/modules/accounts";
 import { requestLocation } from "@/server/modules/auth/location";
 import {
   checkServiceAccountPassword,
@@ -118,9 +119,21 @@ export const auth = betterAuth({
     },
     session: {
       create: {
-        before: async (session, ctx) => ({
-          data: { ...session, ...requestLocation(ctx?.headers ?? ctx?.request?.headers) },
-        }),
+        before: async (session, ctx) => {
+          const user = await prisma.user.findUnique({
+            where: { id: session.userId },
+            select: { blockedAt: true, blockedUntil: true },
+          });
+          if (user && isBlocked(user)) {
+            if (ctx?.request?.method === "GET") {
+              throw ctx.redirect(new URL("/login?error=ACCOUNT_BLOCKED", ctx.context.baseURL).href);
+            }
+            throw new APIError("FORBIDDEN", { code: "ACCOUNT_BLOCKED", message: BLOCKED_MESSAGE });
+          }
+          return {
+            data: { ...session, ...requestLocation(ctx?.headers ?? ctx?.request?.headers) },
+          };
+        },
         after: async (session) => {
           await prisma.user.update({
             where: { id: session.userId },

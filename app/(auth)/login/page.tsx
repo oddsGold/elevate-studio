@@ -9,7 +9,7 @@ import { safeCallbackUrl } from "@/shared/lib/callback-url";
 export const metadata: Metadata = { title: "Sign in" };
 
 export default async function LoginPage({ searchParams }: PageProps<"/login">) {
-  const { callbackUrl, error, reset } = await searchParams;
+  const { callbackUrl, error, reset, confirmed } = await searchParams;
   const target = safeCallbackUrl(callbackUrl);
 
   if (await getSession()) redirect(target);
@@ -19,7 +19,9 @@ export default async function LoginPage({ searchParams }: PageProps<"/login">) {
       ? { kind: "error" as const, text: authErrorMessage(error) }
       : reset
         ? { kind: "info" as const, text: "Password updated. Sign in with your new password." }
-        : null;
+        : confirmed
+          ? { kind: "info" as const, text: "Email confirmed. Sign in to continue." }
+          : null;
 
   return (
     <AuthForm

@@ -22,6 +22,11 @@ export default function UserHeader({ user }: { user: UserCard }) {
           </h2>
           <div className="text-theme-sm mt-1 flex flex-wrap items-center gap-2 text-gray-500 dark:text-gray-400">
             {user.name && <span>{user.name}</span>}
+            {user.blocked && (
+              <Badge size="sm" color="error">
+                Blocked
+              </Badge>
+            )}
             {!user.emailVerified && (
               <Badge size="sm" color="warning">
                 Email not verified

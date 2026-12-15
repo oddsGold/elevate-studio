@@ -2,7 +2,7 @@ import "server-only";
 import { z } from "zod";
 import { inTransaction, prisma, type Db } from "@/server/db";
 import type { AccessGrant, Prisma } from "@/server/generated/prisma/client";
-import { badRequest, notFound } from "@/server/http/errors";
+import { badRequest, conflict, notFound } from "@/server/http/errors";
 import { PLAN_IDS, type PlanId } from "@/shared/constants/plans";
 
 export const GRANT_PLANS = [...PLAN_IDS, "UNLIMITED"] as const;
@@ -112,6 +112,29 @@ export async function revokeAccess(
   });
   if (revoked.length === 0) throw notFound("Access grant");
   return revoked[0];
+}
+
+export async function moveGrants(
+  tx: Prisma.TransactionClient,
+  { from, to }: { from: string; to: string },
+  now = new Date(),
+) {
+  const source = emailOf(from);
+  const target = emailOf(to);
+  for (const email of [source, target].sort()) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`access_grant:${email}`}))`;
+  }
+  const [sourceActive, targetActive] = await Promise.all([
+    tx.accessGrant.count({ where: { email: source, ...activeWhere(now) } }),
+    tx.accessGrant.count({ where: { email: target, ...activeWhere(now) } }),
+  ]);
+  if (sourceActive > 0 && targetActive > 0) {
+    throw conflict("The new email already has free access. Take one of them away first", {
+      code: "GRANT_CONFLICT",
+    });
+  }
+  await tx.accessGrant.updateMany({ where: { email: source }, data: { email: target } });
+  return { activeMoved: sourceActive > 0 };
 }
 
 export async function listGrants({ now = new Date() }: { now?: Date } = {}) {

@@ -12,6 +12,7 @@ import Select from "@admin/components/form/Select";
 import Badge from "@admin/components/ui/badge/Badge";
 import Button from "@admin/components/ui/button/Button";
 import { Modal } from "@admin/components/ui/modal/Modal";
+import { resetTwoFactorAction } from "@admin/app/actions/account";
 import { addAdminAction, removeAdminAction, setAdminRoleAction } from "@admin/app/actions/team";
 
 export type AdminRow = {
@@ -29,7 +30,10 @@ export type AdminRow = {
 export type RoleOption = { id: string; name: string };
 
 type Pending =
-  { kind: "role"; admin: AdminRow; roleId: string } | { kind: "remove"; admin: AdminRow } | null;
+  | { kind: "role"; admin: AdminRow; roleId: string }
+  | { kind: "remove"; admin: AdminRow }
+  | { kind: "twoFactor"; admin: AdminRow }
+  | null;
 
 export default function AdminsManager({
   admins,
@@ -76,6 +80,11 @@ export default function AdminsManager({
       run(
         () => setAdminRoleAction(current.admin.id, current.roleId, reason),
         `${current.admin.email} is now ${roleName(current.roleId)}.`,
+      );
+    } else if (current.kind === "twoFactor") {
+      run(
+        () => resetTwoFactorAction(current.admin.id, reason),
+        `Two-factor authentication of ${current.admin.email} was reset. They set it up again at the next sign-in.`,
       );
     } else {
       run(
@@ -205,14 +214,26 @@ export default function AdminsManager({
                   {admin.registeredOn}
                 </td>
                 <td className="px-5 py-4 text-end">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={isPending}
-                    onClick={() => setPending({ kind: "remove", admin })}
-                  >
-                    Remove
-                  </Button>
+                  <div className="flex justify-end gap-2">
+                    {admin.twoFactorEnabled && admin.id !== currentAdminId && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={isPending}
+                        onClick={() => setPending({ kind: "twoFactor", admin })}
+                      >
+                        Reset 2FA
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={isPending}
+                      onClick={() => setPending({ kind: "remove", admin })}
+                    >
+                      Remove
+                    </Button>
+                  </div>
                 </td>
               </tr>
             ))}
@@ -242,6 +263,20 @@ export default function AdminsManager({
         }
         confirmText="Remove admin"
         reason={AUDIT_ACTIONS["admin.remove"].reason}
+        variant="danger"
+        onConfirm={confirm}
+        onCancel={() => setPending(null)}
+      />
+
+      <ConfirmDialog
+        open={pending?.kind === "twoFactor"}
+        title="Reset two-factor authentication?"
+        description={
+          pending?.kind === "twoFactor" &&
+          `Do this only when ${pending.admin.email} lost both the phone and the backup codes, and you checked it's really them. They are signed out of the admin panel and set up a new authenticator at the next sign-in.`
+        }
+        confirmText="Reset 2FA"
+        reason={AUDIT_ACTIONS["admin.resetTwoFactor"].reason}
         variant="danger"
         onConfirm={confirm}
         onCancel={() => setPending(null)}
