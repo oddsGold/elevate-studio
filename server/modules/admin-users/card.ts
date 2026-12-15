@@ -229,6 +229,10 @@ export async function getUserCard(id: string, options: CardOptions = {}) {
       select: {
         lastSignInAt: true,
         twoFactorEnabled: true,
+        blockedAt: true,
+        blockedUntil: true,
+        blockReason: true,
+        blockedById: true,
         adminRole: { select: { name: true } },
         accounts: { select: { providerId: true }, orderBy: { createdAt: "asc" } },
         subscription: true,
@@ -263,6 +267,14 @@ export async function getUserCard(id: string, options: CardOptions = {}) {
     processing(id, now),
   ]);
 
+  const blockedBy =
+    row.blocked && user.blockedById
+      ? await prisma.user.findUnique({
+          where: { id: user.blockedById },
+          select: { email: true },
+        })
+      : null;
+
   const lastSessionAt = sessions.reduce<Date | null>(
     (latest, session) => (!latest || session.createdAt > latest ? session.createdAt : latest),
     null,
@@ -274,6 +286,14 @@ export async function getUserCard(id: string, options: CardOptions = {}) {
     lastSignInAt: user.lastSignInAt ?? lastSessionAt,
     twoFactorEnabled: user.twoFactorEnabled,
     adminRoleName: user.adminRole?.name ?? null,
+    block: row.blocked
+      ? {
+          at: user.blockedAt,
+          until: user.blockedUntil,
+          reason: user.blockReason,
+          by: blockedBy?.email ?? null,
+        }
+      : null,
     sessions,
     subscription: user.subscription,
     grants: grants.map((grant) => ({

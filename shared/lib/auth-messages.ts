@@ -12,6 +12,7 @@ const MESSAGES: Record<string, string> = {
   MISSING_RESPONSE: "We couldn't check that you're human. Try again.",
   VERIFICATION_FAILED: "We couldn't check that you're human. Try again.",
   NEW_USER_SIGNUP_DISABLED: "There is no account with this email. Create an account first.",
+  ACCOUNT_BLOCKED: "This account is blocked. Contact support.",
 };
 
 export function authErrorMessage(code?: string | null, status?: number) {

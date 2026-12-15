@@ -38,6 +38,8 @@ const DETAIL_LABELS: Record<string, string> = {
   until: "Until",
   replaced: "Replaced",
   email: "Email",
+  signedOut: "Signed out",
+  grants: "Free access",
 };
 
 const PERMISSION_LABELS = new Map<string, string>(

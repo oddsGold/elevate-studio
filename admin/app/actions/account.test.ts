@@ -1,0 +1,250 @@
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { prisma } from "@/server/db";
+import { createUser, resetDatabase } from "@/test/db";
+import type { Admin } from "@admin/server/session";
+
+const state = vi.hoisted(() => ({ admin: null as Admin | null, platformUrl: "" as string }));
+const sendEmail = vi.hoisted(() =>
+  vi.fn<(email: { to: string; text: string }) => Promise<void>>(async () => {}),
+);
+
+vi.mock("@/server/mail", () => ({ sendEmail }));
+
+vi.mock("@admin/server/env", () => ({
+  adminEnv: {
+    get PLATFORM_URL() {
+      return state.platformUrl || undefined;
+    },
+  },
+}));
+
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+
+vi.mock("next/headers", () => ({
+  headers: async () => new Headers({ "user-agent": "Test browser" }),
+}));
+
+vi.mock("@admin/server/session", async () => {
+  const can = (admin: Admin, access: string) =>
+    access === "owner" ? admin.owner : (admin.permissions as string[]).includes(access);
+  return { can, getAdmin: async () => state.admin };
+});
+
+const {
+  blockAction,
+  changeEmailAction,
+  resetTwoFactorAction,
+  sendPasswordResetAction,
+  signOutEverywhereAction,
+  unblockAction,
+  verifyEmailAction,
+} = await import("./account");
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function admin(id: string, overrides: Partial<Admin> = {}): Admin {
+  return {
+    id,
+    email: "admin@example.com",
+    name: "Ann",
+    root: false,
+    twoFactorEnabled: true,
+    roleName: "Support",
+    owner: false,
+    permissions: [
+      "users.view",
+      "account.verifyEmail",
+      "account.changeEmail",
+      "account.passwordReset",
+      "account.signOut",
+      "account.block",
+    ],
+    ...overrides,
+  };
+}
+
+const entries = () => prisma.adminAuditEntry.findMany({ orderBy: { createdAt: "asc" } });
+
+function addSession(userId: string) {
+  return prisma.session.create({
+    data: {
+      id: crypto.randomUUID(),
+      token: crypto.randomUUID(),
+      userId,
+      expiresAt: new Date(Date.now() + DAY_MS),
+    },
+  });
+}
+
+function dayFromNow(days: number) {
+  return new Date(Date.now() + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+beforeEach(async () => {
+  await resetDatabase();
+  sendEmail.mockClear();
+  state.platformUrl = "https://app.example.com";
+  const me = await createUser({ email: "admin@example.com" });
+  state.admin = admin(me.id);
+});
+
+afterAll(async () => {
+  await prisma.$disconnect();
+});
+
+describe("account actions", () => {
+  it("blocks with an end date, logs it and unblocks", async () => {
+    const user = await createUser();
+    await addSession(user.id);
+
+    const blocked = await blockAction(user.id, { until: dayFromNow(3) }, "Chargebacks");
+
+    expect(blocked).toEqual({ ok: true, data: { sessions: 1, paidSubscription: false } });
+    const saved = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    expect(saved).toMatchObject({ blockReason: "Chargebacks", blockedById: state.admin!.id });
+    expect(saved.blockedUntil?.toISOString().slice(0, 10)).toBe(dayFromNow(4));
+
+    expect(await unblockAction(user.id, "Paid back")).toEqual({ ok: true, data: null });
+    expect(await entries()).toEqual([
+      expect.objectContaining({
+        action: "account.block",
+        targetId: user.id,
+        reason: "Chargebacks",
+        details: { until: dayFromNow(3), signedOut: "1 device" },
+      }),
+      expect.objectContaining({ action: "account.unblock", reason: "Paid back" }),
+    ]);
+  });
+
+  it("needs a reason and the permission", async () => {
+    const user = await createUser();
+
+    expect(await blockAction(user.id, {}, " ")).toMatchObject({ ok: false });
+    state.admin = admin(state.admin!.id, { permissions: ["users.view"] });
+    expect(await signOutEverywhereAction(user.id, "Lost phone")).toEqual({
+      ok: false,
+      error: "Your role doesn't allow this",
+    });
+    expect(await entries()).toEqual([]);
+  });
+
+  it("sends the password reset link to the platform", async () => {
+    const user = await createUser({ email: "forgot@example.com" });
+
+    expect(await sendPasswordResetAction(user.id, "Asked by chat")).toEqual({
+      ok: true,
+      data: null,
+    });
+
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+    const email = sendEmail.mock.calls[0][0];
+    expect(email.to).toBe("forgot@example.com");
+    expect(email.text).toMatch(
+      /https:\/\/app\.example\.com\/api\/auth\/reset-password\/[\w-]+\?callbackURL=%2Freset-password/,
+    );
+    expect(await prisma.verification.count()).toBe(1);
+  });
+
+  it("does nothing without the platform address", async () => {
+    const user = await createUser();
+    state.platformUrl = "";
+
+    expect(await sendPasswordResetAction(user.id, "Asked by chat")).toMatchObject({ ok: false });
+    expect(await changeEmailAction(user.id, "new@example.com", "Typo")).toMatchObject({
+      ok: false,
+    });
+    expect(sendEmail).not.toHaveBeenCalled();
+    expect(await prisma.verification.count()).toBe(0);
+    expect(await entries()).toEqual([]);
+  });
+
+  it("changes the email, writes to both addresses and logs both", async () => {
+    const user = await createUser({ email: "old@example.com" });
+
+    expect(await changeEmailAction(user.id, "new@example.com", "Typo at sign-up")).toEqual({
+      ok: true,
+      data: { accessMoved: false },
+    });
+
+    expect(sendEmail.mock.calls.map(([email]) => email.to)).toEqual([
+      "new@example.com",
+      "old@example.com",
+    ]);
+    expect(sendEmail.mock.calls[0][0].text).toContain(
+      "https://app.example.com/api/account/confirm-email?token=",
+    );
+    expect(await entries()).toEqual([
+      expect.objectContaining({
+        action: "account.changeEmail",
+        targetLabel: "new@example.com",
+        details: { email: { from: "old@example.com", to: "new@example.com" } },
+      }),
+    ]);
+  });
+
+  it("keeps the old email when the email can't be sent", async () => {
+    const user = await createUser({ email: "old@example.com" });
+    sendEmail.mockRejectedValueOnce(new Error("Resend is down"));
+
+    expect(await changeEmailAction(user.id, "new@example.com", "Typo")).toMatchObject({
+      ok: false,
+    });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).email).toBe(
+      "old@example.com",
+    );
+    expect(await entries()).toEqual([]);
+  });
+
+  it("marks the email as verified and signs out everywhere", async () => {
+    const user = await prisma.user.update({
+      where: { id: (await createUser()).id },
+      data: { emailVerified: false },
+    });
+    await addSession(user.id);
+    await addSession(user.id);
+
+    expect(await verifyEmailAction(user.id, "Checked by video call")).toMatchObject({ ok: true });
+    expect(await signOutEverywhereAction(user.id, "Lost laptop")).toEqual({
+      ok: true,
+      data: { sessions: 2 },
+    });
+    expect((await entries()).map((entry) => [entry.action, entry.details])).toEqual([
+      ["account.verifyEmail", null],
+      ["account.signOut", { signedOut: "2 devices" }],
+    ]);
+  });
+});
+
+describe("admin two-factor reset", () => {
+  async function adminWithTwoFactor() {
+    const user = await prisma.user.update({
+      where: { id: (await createUser()).id },
+      data: { role: "ADMIN", twoFactorEnabled: true },
+    });
+    await prisma.twoFactor.create({
+      data: { id: crypto.randomUUID(), userId: user.id, secret: "s", backupCodes: "c" },
+    });
+    return user;
+  }
+
+  it("is for owners only and never for yourself", async () => {
+    const other = await adminWithTwoFactor();
+
+    expect(await resetTwoFactorAction(other.id, "Lost phone")).toMatchObject({ ok: false });
+    state.admin = admin(state.admin!.id, { owner: true });
+    expect(await resetTwoFactorAction(state.admin.id, "Lost phone")).toMatchObject({ ok: false });
+
+    expect(await resetTwoFactorAction(other.id, "Lost phone and codes")).toEqual({
+      ok: true,
+      data: null,
+    });
+    expect(await prisma.twoFactor.count()).toBe(0);
+    expect(await entries()).toEqual([
+      expect.objectContaining({
+        action: "admin.resetTwoFactor",
+        targetId: other.id,
+        reason: "Lost phone and codes",
+      }),
+    ]);
+  });
+});

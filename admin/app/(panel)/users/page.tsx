@@ -49,6 +49,7 @@ const FILTERS: FilterField[] = [
   { key: "to", label: "Signed up to", type: "date" },
   { key: "near", label: `Weekly usage at ${NEAR_LIMIT_SHARE * 100}% or more`, type: "flag" },
   { key: "over", label: "Storage over the plan", type: "flag" },
+  { key: "blocked", label: "Blocked", type: "flag" },
 ];
 
 const COLUMNS: CrudColumn[] = [
@@ -87,6 +88,11 @@ function UserCells({ user }: { user: UserRow }) {
         <span className="text-theme-xs flex flex-wrap items-center gap-1.5 text-gray-500 dark:text-gray-400">
           {user.name && <span>{user.name}</span>}
           {!user.emailVerified && <span>Email not verified</span>}
+          {user.blocked && (
+            <Badge size="sm" color="error">
+              Blocked
+            </Badge>
+          )}
           {user.admin && (
             <Badge size="sm" color="primary">
               Admin

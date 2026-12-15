@@ -34,6 +34,7 @@ export type UserFilters = {
   to?: string;
   nearLimit?: boolean;
   overStorage?: boolean;
+  blocked?: boolean;
 };
 
 export type UserListQuery = UserFilters & {
@@ -48,6 +49,7 @@ export type UserRow = {
   name: string;
   emailVerified: boolean;
   admin: boolean;
+  blocked: boolean;
   createdAt: Date;
   lastActiveAt: Date | null;
   planId: PlanId | null;
@@ -67,6 +69,7 @@ type RawRow = {
   name: string;
   emailVerified: boolean;
   role: string;
+  blocked: boolean;
   createdAt: Date;
   lastActiveAt: Date | null;
   planId: string | null;
@@ -115,6 +118,7 @@ export function parseUserQuery(params: Record<string, string | string[] | undefi
     to: day(single(params.to)),
     nearLimit: single(params.near) === "1" || undefined,
     overStorage: single(params.over) === "1" || undefined,
+    blocked: single(params.blocked) === "1" || undefined,
     sort: sort && isOneOf(USER_SORTS, sort.replace(/^-/, "")) ? sort : DEFAULT_USER_SORT,
     pageSize: (USER_PAGE_SIZES as readonly number[]).includes(pageSize)
       ? pageSize
@@ -133,6 +137,7 @@ export function userQueryParams(query: UserListQuery) {
   if (query.to) params.set("to", query.to);
   if (query.nearLimit) params.set("near", "1");
   if (query.overStorage) params.set("over", "1");
+  if (query.blocked) params.set("blocked", "1");
   if (query.sort && query.sort !== DEFAULT_USER_SORT) params.set("sort", query.sort);
   if (query.pageSize && query.pageSize !== DEFAULT_USER_PAGE_SIZE) {
     params.set("limit", String(query.pageSize));
@@ -179,6 +184,8 @@ function baseSql(now: Date, billingEnabled: boolean) {
       SELECT
         "u"."id", "u"."email", "u"."name", "u"."emailVerified", "u"."role", "u"."createdAt",
         "u"."storageUsedBytes", "u"."whopUserId", "u"."whopMemberId",
+        ("u"."blockedAt" IS NOT NULL
+          AND ("u"."blockedUntil" IS NULL OR "u"."blockedUntil" > ${now})) AS "blocked",
         "seen"."at" AS "lastActiveAt",
         ${planSql} AS "planId",
         CASE WHEN ${billingEnabled} AND "g"."planId" IS NULL THEN "s"."interval" END AS "interval",
@@ -239,6 +246,7 @@ function whereSql(filters: UserFilters) {
     conditions.push(Prisma.sql`"storageQuotaBytes" IS NOT NULL
       AND "storageUsedBytes" > "storageQuotaBytes"`);
   }
+  if (filters.blocked) conditions.push(Prisma.sql`"blocked"`);
   return conditions.length ? Prisma.sql`WHERE ${Prisma.join(conditions, " AND ")}` : Prisma.empty;
 }
 
@@ -266,6 +274,7 @@ function toRow(row: RawRow): UserRow {
     name: row.name,
     emailVerified: row.emailVerified,
     admin: row.role === "ADMIN",
+    blocked: row.blocked,
     createdAt: row.createdAt,
     lastActiveAt: row.lastActiveAt,
     planId: row.planId && isOneOf(PLAN_IDS, row.planId) ? row.planId : null,

@@ -62,3 +62,27 @@ export async function sendPasswordResetEmail(email: string, url: string) {
     ),
   });
 }
+
+export async function sendEmailChangeConfirmation(email: string, url: string) {
+  await sendEmail({
+    to: email,
+    subject: "Confirm your new email for ElevateStudio",
+    ...layout(
+      "Your ElevateStudio account now uses this email address. Confirm it to keep your free access and sign in with a password.",
+      { label: "Confirm email", url },
+      "The link expires in 24 hours. If you didn't ask for this change, contact support.",
+    ),
+  });
+}
+
+export async function sendEmailChangedNotice(email: string, newEmail: string) {
+  const intro = `The email address of your ElevateStudio account was changed to ${newEmail}. Use the new address to sign in from now on.`;
+  const footer = "If you didn't ask for this change, contact support right away.";
+  await sendEmail({
+    to: email,
+    subject: "Your ElevateStudio email was changed",
+    text: `${intro}\n\n${footer}`,
+    html: `<p>${intro}</p>
+<p style="color:#6b7280;font-size:13px">${footer}</p>`,
+  });
+}
