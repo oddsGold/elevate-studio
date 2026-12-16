@@ -273,6 +273,8 @@ describe("getUserBilling", () => {
     trialStart: false,
     receipt: true,
     retryable: false,
+    refundable: true,
+    refunded: null,
     purpose: null,
     ...overrides,
   });

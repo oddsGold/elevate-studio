@@ -2,7 +2,7 @@ import "server-only";
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
 import type { Subscription, SubscriptionStatus } from "@/server/generated/prisma/client";
-import { notFound, unprocessable } from "@/server/http/errors";
+import { badRequest, notFound, unprocessable } from "@/server/http/errors";
 import { billingAvailable } from "./account";
 import { chargeDueChange, clearPlanChange } from "./plan-change";
 import { chargeOutcome } from "./saved-card";
@@ -27,6 +27,8 @@ export type WhopReceipt = {
   total: WhopMoney | null;
   presentment_total: WhopMoney | null;
   retryable: boolean;
+  refundable?: boolean;
+  refunded_amount?: WhopMoney | null;
   payment_instrument: { display_name: string | null } | null;
 };
 
@@ -125,6 +127,33 @@ export async function cancelSubscription(userId: string, api: ManageApi = manage
   await syncWhopMembership(subscription.providerSubscriptionId, api);
 }
 
+async function syncAfterChange(membershipId: string, api: ManageApi, now: Date) {
+  try {
+    await syncWhopMembership(membershipId, api, now);
+  } catch (err) {
+    console.error("Whop membership not synced after an admin change:", err);
+  }
+}
+
+export async function cancelSubscriptionNow(
+  userId: string,
+  api: ManageApi = manageApi(),
+  now = new Date(),
+) {
+  const subscription = openSubscription((await billingUser(userId)).subscription);
+  if (subscription.pendingPlanId) {
+    if (changeStarted(subscription, now)) {
+      throw unprocessable("A plan change is being paid right now. Try again in a few minutes", {
+        code: "CHANGE_STARTED",
+      });
+    }
+    await clearPlanChange(subscription.id);
+  }
+  await api.cancelMembership(subscription.providerSubscriptionId);
+  await syncAfterChange(subscription.providerSubscriptionId, api, now);
+  return prisma.subscription.findUniqueOrThrow({ where: { id: subscription.id } });
+}
+
 export async function resumeSubscription(userId: string, api: ManageApi = manageApi()) {
   const subscription = openSubscription((await billingUser(userId)).subscription);
   if (!subscription.cancelAtPeriodEnd) return;
@@ -161,6 +190,8 @@ export type BillingPayment = {
   trialStart: boolean;
   receipt: boolean;
   retryable: boolean;
+  refundable: boolean;
+  refunded: WhopMoney | null;
   purpose: string | null;
 };
 
@@ -206,6 +237,8 @@ function toBillingPayment(payment: WhopReceipt, subscriptionId?: string): Billin
     trialStart: status === "PAID" && isZero(payment.total),
     receipt: status === "PAID" || status === "REFUNDED",
     retryable: status === "FAILED" && payment.retryable && payment.membership_id === subscriptionId,
+    refundable: Boolean(payment.refundable),
+    refunded: isZero(payment.refunded_amount ?? null) ? null : (payment.refunded_amount ?? null),
     purpose:
       typeof payment.metadata?.elevate_purpose === "string"
         ? payment.metadata.elevate_purpose
@@ -234,6 +267,67 @@ export async function receiptUrl(userId: string, paymentId: string, api: ManageA
     throw unprocessable("This payment has no receipt", { code: "NO_RECEIPT" });
   }
   return api.receiptPdfUrl(payment.id);
+}
+
+const CENTS = 100;
+
+function cents(money: WhopMoney | null | undefined) {
+  return Math.round(Number(money?.amount ?? 0) * CENTS);
+}
+
+export type RefundResult = {
+  amount: WhopMoney;
+  full: boolean;
+  purpose: string | null;
+};
+
+export async function refundBillingPayment(
+  userId: string,
+  paymentId: string,
+  amount: number | null,
+  api: ManageApi = manageApi(),
+  now = new Date(),
+): Promise<RefundResult> {
+  const user = await billingUser(userId);
+  const payment = await api.retrieveReceipt(paymentId).catch(() => null);
+  if (!payment || !belongsTo(payment, userId, user)) throw notFound("Payment");
+  if (!payment.refundable || !payment.total) {
+    throw unprocessable("This payment can't be refunded", { code: "NOT_REFUNDABLE" });
+  }
+  const left = cents(payment.total) - cents(payment.refunded_amount);
+  if (left <= 0) throw unprocessable("This payment can't be refunded", { code: "NOT_REFUNDABLE" });
+
+  let partial: number | undefined;
+  if (amount !== null) {
+    const wanted = Math.round(amount * CENTS);
+    if (!Number.isFinite(amount) || wanted <= 0) throw badRequest("Enter the amount to refund");
+    if (wanted > left) {
+      throw badRequest(
+        `At most ${(left / CENTS).toFixed(2)} ${payment.total.currency.toUpperCase()} is left to refund`,
+      );
+    }
+    if (wanted < left) partial = wanted / CENTS;
+  }
+
+  await api.refundPayment(payment.id, {
+    amount: partial,
+    metadata: { elevate_user_id: userId, elevate_purpose: "admin_refund" },
+  });
+  if (
+    payment.membership_id &&
+    payment.membership_id === user.subscription?.providerSubscriptionId
+  ) {
+    await syncAfterChange(payment.membership_id, api, now);
+  }
+  const refunded = partial === undefined ? left : Math.round(partial * CENTS);
+  return {
+    amount: { currency: payment.total.currency, amount: (refunded / CENTS).toFixed(2) },
+    full: partial === undefined,
+    purpose:
+      typeof payment.metadata?.elevate_purpose === "string"
+        ? payment.metadata.elevate_purpose
+        : null,
+  };
 }
 
 export type BillingCard = {

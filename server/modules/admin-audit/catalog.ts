@@ -9,6 +9,7 @@ export const AUDIT_GROUPS = [
   "Users",
   "Usage and access",
   "Account",
+  "Billing",
 ] as const;
 
 export const AUDIT_ACTIONS = {
@@ -68,6 +69,19 @@ export const AUDIT_ACTIONS = {
   },
   "account.block": { label: "Blocked the account", group: "Account", reason: "required" },
   "account.unblock": { label: "Unblocked the account", group: "Account", reason: "required" },
+  "billing.cancelAtPeriodEnd": {
+    label: "Cancelled the subscription at the period end",
+    group: "Billing",
+    reason: "required",
+  },
+  "billing.resume": { label: "Resumed the subscription", group: "Billing", reason: "required" },
+  "billing.cancelNow": {
+    label: "Cancelled the subscription right away",
+    group: "Billing",
+    reason: "required",
+  },
+  "billing.refund": { label: "Refunded a payment", group: "Billing", reason: "required" },
+  "billing.retry": { label: "Retried a failed payment", group: "Billing", reason: "required" },
 } as const satisfies Record<
   string,
   { label: string; group: (typeof AUDIT_GROUPS)[number]; reason: ReasonRule }

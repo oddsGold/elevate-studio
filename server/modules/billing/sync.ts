@@ -40,7 +40,10 @@ export type SyncApi = {
   retrievePayment(id: string): Promise<WhopPayment>;
   cancelMembership(id: string): Promise<void>;
   listMembershipPayments(id: string): Promise<WhopPayment[]>;
-  refundPayment(id: string): Promise<void>;
+  refundPayment(
+    id: string,
+    options?: { amount?: number; metadata?: Record<string, string> },
+  ): Promise<void>;
   cardFingerprints(membership: WhopMembership): Promise<string[]>;
   setMembershipPeriodEnd(id: string, periodEnd: Date): Promise<void>;
 };

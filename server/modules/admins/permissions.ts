@@ -33,14 +33,13 @@ export const PERMISSION_GROUPS = [
   {
     name: "Billing",
     permissions: [
-      { key: "billing.retry", label: "Retry a failed payment", soon: true },
+      { key: "billing.retry", label: "Retry a failed payment" },
       {
         key: "billing.cancelAtPeriodEnd",
         label: "Cancel a subscription at the end of the period",
-        soon: true,
       },
-      { key: "billing.cancelNow", label: "Cancel a subscription right away", soon: true },
-      { key: "billing.refund", label: "Refund a payment", soon: true },
+      { key: "billing.cancelNow", label: "Cancel a subscription right away" },
+      { key: "billing.refund", label: "Refund a payment" },
     ],
   },
   {

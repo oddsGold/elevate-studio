@@ -4,11 +4,13 @@ import { prisma } from "@/server/db";
 import { createUser, resetDatabase } from "@/test/db";
 import {
   cancelSubscription,
+  cancelSubscriptionNow,
   currentCard,
   finishCardChange,
   listBillingPayments,
   payFailedPayment,
   receiptUrl,
+  refundBillingPayment,
   resumeSubscription,
   startCardChange,
   type ManageApi,
@@ -200,6 +202,147 @@ describe("cancelSubscription and resumeSubscription", () => {
     const ended = await subscribed({ status: "expired" });
     await expect(resumeSubscription(ended.user.id, ended.api)).rejects.toMatchObject({
       status: 404,
+    });
+  });
+});
+
+describe("cancelSubscriptionNow", () => {
+  it("ends the subscription in Whop right away and drops a planned change", async () => {
+    const { user, api } = await subscribed();
+    await prisma.subscription.update({
+      where: { userId: user.id },
+      data: {
+        pendingPlanId: "PRO",
+        pendingInterval: "MONTH",
+        pendingFrom: new Date(NOW.getTime() + DAY),
+      },
+    });
+    api.cancelMembership.mockImplementation(async () => {
+      api.retrieveMembership.mockResolvedValue(
+        membership(user.id, { status: "canceled", canceled_at: NOW.toISOString() }),
+      );
+    });
+
+    const subscription = await cancelSubscriptionNow(user.id, api, NOW);
+
+    expect(api.cancelMembership).toHaveBeenCalledWith("mem_a");
+    expect(subscription).toMatchObject({ status: "CANCELED", pendingPlanId: null });
+  });
+
+  it("refuses while a plan change is being paid and without an open subscription", async () => {
+    const { user, api } = await subscribed();
+    await prisma.subscription.update({
+      where: { userId: user.id },
+      data: { pendingPlanId: "PRO", pendingInterval: "MONTH", pendingFrom: START },
+    });
+
+    await expect(cancelSubscriptionNow(user.id, api, NOW)).rejects.toMatchObject({
+      status: 422,
+      details: { code: "CHANGE_STARTED" },
+    });
+    expect(api.cancelMembership).not.toHaveBeenCalled();
+
+    const other = await createUser();
+    await expect(
+      cancelSubscriptionNow(other.id, fakeApi(membership(other.id))),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("keeps the cancellation when Whop can't be read right after it", async () => {
+    const { user, api } = await subscribed();
+    api.retrieveMembership.mockRejectedValue(new Error("Whop is down"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const subscription = await cancelSubscriptionNow(user.id, api, NOW);
+
+    expect(api.cancelMembership).toHaveBeenCalledWith("mem_a");
+    expect(subscription.status).toBe("ACTIVE");
+    error.mockRestore();
+  });
+});
+
+describe("refundBillingPayment", () => {
+  const paid = (userId: string, overrides: Partial<WhopReceipt> = {}) =>
+    receipt(userId, { refundable: true, refunded_amount: USD("0"), ...overrides });
+
+  it("refunds what is left of a payment, or a part of it", async () => {
+    const { user, api } = await subscribed(
+      {},
+      {
+        receipts: [],
+      },
+    );
+    api.retrieveReceipt.mockImplementation(async () =>
+      paid(user.id, { refunded_amount: USD("10.00") }),
+    );
+
+    const part = await refundBillingPayment(user.id, "pay_1", 20.5, api, NOW);
+    expect(part).toEqual({ amount: USD("20.50"), full: false, purpose: null });
+    expect(api.refundPayment).toHaveBeenLastCalledWith("pay_1", {
+      amount: 20.5,
+      metadata: { elevate_user_id: user.id, elevate_purpose: "admin_refund" },
+    });
+
+    const rest = await refundBillingPayment(user.id, "pay_1", null, api, NOW);
+    expect(rest).toEqual({ amount: USD("69.38"), full: true, purpose: null });
+    expect(api.refundPayment).toHaveBeenLastCalledWith("pay_1", {
+      amount: undefined,
+      metadata: { elevate_user_id: user.id, elevate_purpose: "admin_refund" },
+    });
+
+    await refundBillingPayment(user.id, "pay_1", 69.38, api, NOW);
+    expect(api.refundPayment).toHaveBeenLastCalledWith(
+      "pay_1",
+      expect.objectContaining({ amount: undefined }),
+    );
+  });
+
+  it("refuses more than is left, an empty amount and payments that can't be refunded", async () => {
+    const { user, api } = await subscribed();
+    api.retrieveReceipt.mockImplementation(async (id: string) =>
+      id === "pay_done"
+        ? paid(user.id, { id, refundable: false })
+        : paid(user.id, { id, refunded_amount: USD("79.00") }),
+    );
+
+    await expect(refundBillingPayment(user.id, "pay_1", 0.39, api)).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(refundBillingPayment(user.id, "pay_1", 0, api)).rejects.toMatchObject({
+      status: 400,
+    });
+    await expect(refundBillingPayment(user.id, "pay_done", null, api)).rejects.toMatchObject({
+      status: 422,
+      details: { code: "NOT_REFUNDABLE" },
+    });
+    expect(api.refundPayment).not.toHaveBeenCalled();
+  });
+
+  it("refuses payments of other accounts", async () => {
+    const { user, api } = await subscribed();
+    const other = await createUser();
+    api.retrieveReceipt.mockImplementation(async () => paid(other.id));
+
+    await expect(refundBillingPayment(user.id, "pay_1", null, api)).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(api.refundPayment).not.toHaveBeenCalled();
+  });
+
+  it("names the usage reset it refunds", async () => {
+    const { user, api } = await subscribed();
+    api.retrieveReceipt.mockImplementation(async () =>
+      paid(user.id, {
+        membership_id: null,
+        metadata: { elevate_user_id: user.id, elevate_purpose: "usage_reset" },
+        total: USD("25.00"),
+      }),
+    );
+
+    expect(await refundBillingPayment(user.id, "pay_1", null, api)).toEqual({
+      amount: USD("25.00"),
+      full: true,
+      purpose: "usage_reset",
     });
   });
 });

@@ -22,6 +22,7 @@ export type AdminActionOptions = {
   access: AdminAccess;
   action: AuditAction;
   reason?: string | null;
+  timeoutMs?: number;
 };
 
 export type AdminTaskResult<T> = { data: T; target?: AuditTarget; details?: AuditDetails };
@@ -37,7 +38,7 @@ export function auditActor(admin: Admin): AuditActor {
 }
 
 export async function runAdminAction<T>(
-  { access, action, reason }: AdminActionOptions,
+  { access, action, reason, timeoutMs }: AdminActionOptions,
   task: (context: { admin: Admin; db: Db }) => Promise<AdminTaskResult<T>>,
 ): Promise<ActionResult<T>> {
   try {
@@ -46,19 +47,22 @@ export async function runAdminAction<T>(
     if (!can(admin, access)) throw new ApiError(403, "Your role doesn't allow this");
     const auditedReason = auditReason(action, reason);
     const request = requestInfo(await headers());
-    const data = await prisma.$transaction(async (db) => {
-      const result = await task({ admin, db });
-      if (admin.root) return result.data;
-      await recordAudit(db, {
-        actor: auditActor(admin),
-        action,
-        target: result.target,
-        reason: auditedReason,
-        details: result.details,
-        request,
-      });
-      return result.data;
-    });
+    const data = await prisma.$transaction(
+      async (db) => {
+        const result = await task({ admin, db });
+        if (admin.root) return result.data;
+        await recordAudit(db, {
+          actor: auditActor(admin),
+          action,
+          target: result.target,
+          reason: auditedReason,
+          details: result.details,
+          request,
+        });
+        return result.data;
+      },
+      timeoutMs ? { timeout: timeoutMs, maxWait: timeoutMs } : undefined,
+    );
     revalidatePath("/", "layout");
     return { ok: true, data };
   } catch (err) {
