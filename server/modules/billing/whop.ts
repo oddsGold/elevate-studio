@@ -113,8 +113,12 @@ export function whopSyncApi(config = whopConfig()): SyncApi {
       }
       return payments;
     },
-    async refundPayment(id) {
-      await client.payments.refund({ id });
+    async refundPayment(id, options = {}) {
+      await client.payments.refund({
+        id,
+        ...(options.amount !== undefined && { partial_amount: options.amount }),
+        ...(options.metadata && { metadata: options.metadata }),
+      });
     },
     async setMembershipPeriodEnd(id, periodEnd) {
       await client.memberships.update({ id, current_period_end: periodEnd.toISOString() });

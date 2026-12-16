@@ -6,6 +6,9 @@ import ComponentCard from "@admin/components/common/ComponentCard";
 import Badge from "@admin/components/ui/badge/Badge";
 import AccessActions from "@admin/components/users/AccessActions";
 import AccountActions, { type AccountPermissions } from "@admin/components/users/AccountActions";
+import SubscriptionActions, {
+  type SubscriptionPermissions,
+} from "@admin/components/users/SubscriptionActions";
 import { Cell, Fields, Note, SimpleTable } from "@admin/components/users/CardParts";
 import {
   formatDate,
@@ -193,11 +196,13 @@ export default function OverviewTab({
   billing,
   canManageAccess,
   account,
+  subscriptionActions,
 }: {
   user: UserCard;
   billing: UserBilling;
   canManageAccess: boolean;
   account: AccountPermissions;
+  subscriptionActions: SubscriptionPermissions;
 }) {
   const activeGrant = user.grants.find((grant) => grant.state === "ACTIVE");
   const paysForSubscription = PAYING_STATUSES.includes(user.subscription?.status ?? "");
@@ -223,6 +228,20 @@ export default function OverviewTab({
         />
       </ComponentCard>
       <ComponentCard title="Subscription">
+        {user.subscription &&
+          paysForSubscription &&
+          billing.connected &&
+          Object.values(subscriptionActions).some(Boolean) && (
+            <SubscriptionActions
+              userId={user.id}
+              email={user.email}
+              status={user.subscription.status as "TRIALING" | "ACTIVE" | "PAST_DUE"}
+              cancelAtPeriodEnd={user.subscription.cancelAtPeriodEnd}
+              periodEnd={formatDate(user.subscription.currentPeriodEnd)}
+              planChange={Boolean(user.subscription.pendingPlanId)}
+              can={subscriptionActions}
+            />
+          )}
         <Subscription user={user} billing={billing} />
       </ComponentCard>
       <ComponentCard title="Account" className="xl:col-span-2">

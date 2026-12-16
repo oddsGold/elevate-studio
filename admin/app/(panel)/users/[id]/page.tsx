@@ -64,6 +64,11 @@ async function UserCard({
               signOut: can(admin, "account.signOut"),
               block: can(admin, "account.block"),
             }}
+            subscriptionActions={{
+              cancelAtPeriodEnd: can(admin, "billing.cancelAtPeriodEnd"),
+              cancelNow: can(admin, "billing.cancelNow"),
+              retry: can(admin, "billing.retry"),
+            }}
           />
         )}
         {tab === "sessions" && <SessionsTab user={user} />}
@@ -74,7 +79,13 @@ async function UserCard({
             canReset={can(admin, "usage.freeReset")}
           />
         )}
-        {tab === "payments" && <PaymentsTab userId={user.id} billing={billing} />}
+        {tab === "payments" && (
+          <PaymentsTab
+            userId={user.id}
+            billing={billing}
+            canRefund={can(admin, "billing.refund")}
+          />
+        )}
         {tab === "storage" && <StorageTab user={user} />}
         {tab === "processing" && <ProcessingTab user={user} />}
         {tab === "notes" && <NotesTab userId={user.id} canWrite={can(admin, "users.notes")} />}

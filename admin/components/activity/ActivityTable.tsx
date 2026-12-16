@@ -40,6 +40,11 @@ const DETAIL_LABELS: Record<string, string> = {
   email: "Email",
   signedOut: "Signed out",
   grants: "Free access",
+  membership: "Whop membership",
+  payment: "Whop payment",
+  refunded: "Refunded",
+  for: "For",
+  result: "Result",
 };
 
 const PERMISSION_LABELS = new Map<string, string>(
