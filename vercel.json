@@ -6,6 +6,7 @@
     { "path": "/api/cron/processing", "schedule": "* * * * *" },
     { "path": "/api/cron/usage", "schedule": "0 * * * *" },
     { "path": "/api/cron/billing", "schedule": "30 * * * *" },
-    { "path": "/api/cron/stats", "schedule": "55 * * * *" }
+    { "path": "/api/cron/stats", "schedule": "55 * * * *" },
+    { "path": "/api/cron/storage", "schedule": "40 * * * *" }
   ]
 }

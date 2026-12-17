@@ -13,6 +13,7 @@ import { Modal } from "@admin/components/ui/modal/Modal";
 import {
   blockAction,
   changeEmailAction,
+  deleteAccountAction,
   sendPasswordResetAction,
   signOutEverywhereAction,
   unblockAction,
@@ -25,6 +26,7 @@ export type AccountPermissions = {
   passwordReset: boolean;
   signOut: boolean;
   block: boolean;
+  delete: boolean;
 };
 
 type Confirm = "verify" | "reset" | "signOut" | "unblock";
@@ -61,6 +63,8 @@ export default function AccountActions({
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [changing, setChanging] = useState(false);
   const [blocking, setBlocking] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [typedEmail, setTypedEmail] = useState("");
   const [newEmail, setNewEmail] = useState("");
   const [until, setUntil] = useState("");
   const [reason, setReason] = useState("");
@@ -69,6 +73,8 @@ export default function AccountActions({
   const closeForms = () => {
     setChanging(false);
     setBlocking(false);
+    setDeleting(false);
+    setTypedEmail("");
     setNewEmail("");
     setUntil("");
     setReason("");
@@ -134,6 +140,16 @@ export default function AccountActions({
       done(
         `The account was blocked and signed out of ${devicesText(result.data.sessions)}.${paid}`,
       );
+    });
+  };
+
+  const deleteAccount = () => {
+    setFormError(null);
+    startTransition(async () => {
+      const result = await deleteAccountAction(userId, { email: typedEmail }, reason);
+      if (!result.ok) return setFormError(result.error);
+      closeForms();
+      router.replace("/users?deleted=1");
     });
   };
 
@@ -230,6 +246,17 @@ export default function AccountActions({
             onClick={() => setConfirm("unblock")}
           >
             Unblock
+          </Button>
+        )}
+        {can.delete && !admin && (
+          <Button
+            size="sm"
+            variant="outline"
+            className="text-error-600 dark:text-error-500"
+            disabled={isPending}
+            onClick={() => setDeleting(true)}
+          >
+            Delete account
           </Button>
         )}
       </div>
@@ -341,6 +368,70 @@ export default function AccountActions({
             </Button>
             <Button size="sm" type="submit" disabled={isPending || !reason.trim()}>
               {isPending ? "Saving..." : blocked ? "Change block" : "Block"}
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal isOpen={deleting} onClose={closeForms} className="m-4 max-w-[500px]">
+        <form
+          className="rounded-2xl bg-white p-6 lg:p-8 dark:bg-gray-900"
+          onSubmit={(event) => {
+            event.preventDefault();
+            deleteAccount();
+          }}
+        >
+          <h4 className="text-xl font-semibold text-gray-800 dark:text-white/90">
+            Delete the account
+          </h4>
+          <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
+            {email} is signed out everywhere, then the account, its projects and all files in
+            storage are deleted for good. The user gets an email that the account was deleted.
+          </p>
+          <div className="mt-6 space-y-5">
+            <Alert
+              variant="error"
+              title="This can't be undone"
+              message="Projects, uploads, proxies and project files can't be restored afterwards."
+            />
+            {paysForSubscription && (
+              <Alert
+                variant="warning"
+                title="Paid subscription"
+                message="The subscription is cancelled in Whop right away. Nothing is refunded — refund a payment in Payments first if needed."
+              />
+            )}
+            <Alert
+              variant="info"
+              title="Whop keeps its records"
+              message="Payments and the buyer stay in Whop for accounting. The used trial stays on record, so the same card can't start a new one."
+            />
+            <InputField
+              id="account-delete-email"
+              type="email"
+              label={`Type ${email} to confirm`}
+              value={typedEmail}
+              onChange={(event) => setTypedEmail(event.target.value)}
+            />
+            <ReasonField
+              id="account-delete-reason"
+              rule={AUDIT_ACTIONS["account.delete"].reason}
+              value={reason}
+              onChange={setReason}
+            />
+            <FormError message={formError} />
+          </div>
+          <div className="mt-8 flex items-center justify-end gap-3">
+            <Button size="sm" variant="outline" type="button" onClick={closeForms}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              type="submit"
+              disabled={isPending || typedEmail.trim().toLowerCase() !== email || !reason.trim()}
+            >
+              {isPending ? "Deleting..." : "Delete account"}
             </Button>
           </div>
         </form>

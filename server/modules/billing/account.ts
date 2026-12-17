@@ -6,6 +6,7 @@ import { conflict, unprocessable } from "@/server/http/errors";
 import { billingOwnerOf } from "@/server/modules/usage/period";
 import type { PlanId } from "@/shared/constants/plans";
 import type { BillingInterval } from "./catalog";
+import { otherClaims } from "./trial-claims";
 import { whopBillingApi, whopVariantId } from "./whop";
 
 const OPEN_STATUSES: SubscriptionStatus[] = ["TRIALING", "ACTIVE", "PAST_DUE"];
@@ -68,7 +69,7 @@ async function trialUsedByWhopBuyer(userId: string, email: string, api: BillingA
   });
   if (!memberIds.length) return false;
   const claim = await prisma.trialClaim.findFirst({
-    where: { userId: { not: userId }, whopMemberId: { in: memberIds } },
+    where: { ...otherClaims(userId), whopMemberId: { in: memberIds } },
     select: { userId: true },
   });
   return Boolean(claim);

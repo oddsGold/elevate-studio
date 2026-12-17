@@ -45,6 +45,9 @@ const DETAIL_LABELS: Record<string, string> = {
   refunded: "Refunded",
   for: "For",
   result: "Result",
+  files: "Files deleted",
+  freed: "Space freed",
+  subscription: "Subscription",
 };
 
 const PERMISSION_LABELS = new Map<string, string>(

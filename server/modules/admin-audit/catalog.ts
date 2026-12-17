@@ -69,6 +69,11 @@ export const AUDIT_ACTIONS = {
   },
   "account.block": { label: "Blocked the account", group: "Account", reason: "required" },
   "account.unblock": { label: "Unblocked the account", group: "Account", reason: "required" },
+  "account.delete": {
+    label: "Deleted the account with its files",
+    group: "Account",
+    reason: "required",
+  },
   "billing.cancelAtPeriodEnd": {
     label: "Cancelled the subscription at the period end",
     group: "Billing",

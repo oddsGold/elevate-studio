@@ -250,8 +250,9 @@ model Subscription {
 }
 
 model TrialClaim {
-  userId                 String          @id
-  user                   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                     String          @id @default(cuid())
+  userId                 String?         @unique
+  user                   User?           @relation(fields: [userId], references: [id], onDelete: SetNull)
   provider               BillingProvider
   providerSubscriptionId String
   whopMemberId           String?
@@ -639,4 +640,22 @@ model DailyStat {
   updatedAt    DateTime @updatedAt
 
   @@map("daily_stat")
+}
+
+model DeletedProcessingCost {
+  day                DateTime @id @db.Date
+  cloudflareMicroUsd BigInt   @default(0)
+  runpodMicroUsd     BigInt   @default(0)
+  updatedAt          DateTime @updatedAt
+
+  @@map("deleted_processing_cost")
+}
+
+model StoragePurge {
+  prefix    String   @id
+  runAfter  DateTime
+  createdAt DateTime @default(now())
+
+  @@index([runAfter])
+  @@map("storage_purge")
 }

@@ -8,7 +8,6 @@ import FormError from "@admin/components/auth/FormError";
 import ComponentCard from "@admin/components/common/ComponentCard";
 import Checkbox from "@admin/components/form/Checkbox";
 import InputField from "@admin/components/form/InputField";
-import Badge from "@admin/components/ui/badge/Badge";
 import Button from "@admin/components/ui/button/Button";
 import { createRoleAction, updateRoleAction } from "@admin/app/actions/team";
 
@@ -108,31 +107,20 @@ export default function RoleForm({ role, readOnly = false }: RoleFormProps) {
               </div>
               <div className="space-y-3">
                 {group.permissions.map((permission) => (
-                  <div key={permission.key} className="flex items-center justify-between gap-3">
-                    <Checkbox
-                      id={`permission-${permission.key}`}
-                      label={permission.label}
-                      checked={readOnly || permissions.includes(permission.key)}
-                      disabled={readOnly}
-                      onChange={(on) => toggle([permission.key], on)}
-                    />
-                    {"soon" in permission && (
-                      <Badge size="sm" color="light">
-                        Soon
-                      </Badge>
-                    )}
-                  </div>
+                  <Checkbox
+                    key={permission.key}
+                    id={`permission-${permission.key}`}
+                    label={permission.label}
+                    checked={readOnly || permissions.includes(permission.key)}
+                    disabled={readOnly}
+                    onChange={(on) => toggle([permission.key], on)}
+                  />
                 ))}
               </div>
             </div>
           );
         })}
       </div>
-
-      <p className="text-theme-xs text-gray-500 dark:text-gray-400">
-        Soon — the feature isn&apos;t in the admin panel yet. A role that has it gets the feature as
-        soon as it ships.
-      </p>
 
       <FormError message={error} />
 

@@ -91,7 +91,7 @@ export type ManageApi = SyncApi & {
   paymentStatus(paymentId: string): Promise<WhopPaymentStatus>;
 };
 
-function manageApi() {
+export function manageApi() {
   if (!billingAvailable()) throw unprocessable("Payments are not available yet");
   return whopManageApi();
 }

@@ -135,11 +135,15 @@ function Trial({ user }: { user: UserCard }) {
           empty="No other account used the same card or Whop account."
         >
           {linked.map((other) => (
-            <tr key={other.userId}>
-              <Cell>
-                <Link href={`/users/${other.userId}`} className="hover:text-brand-500">
-                  {other.email}
-                </Link>
+            <tr key={other.id}>
+              <Cell muted={!other.userId}>
+                {other.userId ? (
+                  <Link href={`/users/${other.userId}`} className="hover:text-brand-500">
+                    {other.email}
+                  </Link>
+                ) : (
+                  "Deleted account"
+                )}
               </Cell>
               <Cell muted>
                 {[other.sameCard && "card", other.sameWhopMember && "Whop account"]

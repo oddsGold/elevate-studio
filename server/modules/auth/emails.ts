@@ -75,6 +75,19 @@ export async function sendEmailChangeConfirmation(email: string, url: string) {
   });
 }
 
+export async function sendAccountDeletedNotice(email: string) {
+  const intro =
+    "Your ElevateStudio account was deleted, together with all your projects and files. If you had a subscription, it was cancelled.";
+  const footer = "If you think this is a mistake, contact support.";
+  await sendEmail({
+    to: email,
+    subject: "Your ElevateStudio account was deleted",
+    text: `${intro}\n\n${footer}`,
+    html: `<p>${intro}</p>
+<p style="color:#6b7280;font-size:13px">${footer}</p>`,
+  });
+}
+
 export async function sendEmailChangedNotice(email: string, newEmail: string) {
   const intro = `The email address of your ElevateStudio account was changed to ${newEmail}. Use the new address to sign in from now on.`;
   const footer = "If you didn't ask for this change, contact support right away.";

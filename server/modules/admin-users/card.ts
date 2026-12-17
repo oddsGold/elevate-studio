@@ -6,6 +6,7 @@ import { billingAvailable } from "@/server/modules/billing/account";
 import { USAGE_RESET } from "@/server/modules/billing/catalog";
 import { currentCard, listBillingPayments } from "@/server/modules/billing/manage";
 import { PLAN_CHANGE } from "@/server/modules/billing/sync";
+import { otherClaims } from "@/server/modules/billing/trial-claims";
 import { grantStateOf } from "@/server/modules/grants";
 import { findUserRow } from ".";
 
@@ -46,9 +47,10 @@ async function linkedAccounts(userId: string) {
   if (claim.whopMemberId) matches.push({ whopMemberId: claim.whopMemberId });
   const others = matches.length
     ? await prisma.trialClaim.findMany({
-        where: { userId: { not: userId }, OR: matches },
+        where: { AND: [otherClaims(userId), { OR: matches }] },
         orderBy: { createdAt: "asc" },
         select: {
+          id: true,
           userId: true,
           cardFingerprint: true,
           whopMemberId: true,
@@ -61,8 +63,9 @@ async function linkedAccounts(userId: string) {
   return {
     claim: { createdAt: claim.createdAt, deniedAt: claim.deniedAt },
     linked: others.map((other) => ({
+      id: other.id,
       userId: other.userId,
-      email: other.user.email,
+      email: other.user?.email ?? null,
       sameCard: Boolean(claim.cardFingerprint && other.cardFingerprint === claim.cardFingerprint),
       sameWhopMember: Boolean(claim.whopMemberId && other.whopMemberId === claim.whopMemberId),
       trialAt: other.createdAt,
