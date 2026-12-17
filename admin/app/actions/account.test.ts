@@ -33,6 +33,7 @@ vi.mock("@admin/server/session", async () => {
 const {
   blockAction,
   changeEmailAction,
+  deleteAccountAction,
   resetTwoFactorAction,
   sendPasswordResetAction,
   signOutEverywhereAction,
@@ -246,5 +247,72 @@ describe("admin two-factor reset", () => {
         reason: "Lost phone and codes",
       }),
     ]);
+  });
+});
+
+describe("deleting an account", () => {
+  it("deletes it, logs what was removed and emails the user", async () => {
+    const user = await createUser({ email: "gone@example.com", storageUsedBytes: 2_500_000n });
+    await prisma.accessGrant.create({ data: { email: user.email, planId: "PRO" } });
+    state.admin = admin(state.admin!.id, { permissions: ["users.view", "account.delete"] });
+
+    const result = await deleteAccountAction(
+      user.id,
+      { email: " Gone@example.com " },
+      "GDPR request",
+    );
+
+    expect(result).toEqual({ ok: true, data: { email: "gone@example.com" } });
+    expect(await prisma.user.findUnique({ where: { id: user.id } })).toBeNull();
+    expect(await entries()).toEqual([
+      expect.objectContaining({
+        action: "account.delete",
+        targetId: user.id,
+        targetLabel: "gone@example.com",
+        reason: "GDPR request",
+        details: { files: 0, freed: "3 MB", grants: "Taken away" },
+      }),
+    ]);
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: "gone@example.com",
+        subject: "Your ElevateStudio account was deleted",
+      }),
+    );
+  });
+
+  it("needs the permission, a reason and the typed email", async () => {
+    const user = await createUser();
+
+    expect(await deleteAccountAction(user.id, { email: user.email }, "GDPR request")).toEqual({
+      ok: false,
+      error: "Your role doesn't allow this",
+    });
+    state.admin = admin(state.admin!.id, { permissions: ["users.view", "account.delete"] });
+    expect(await deleteAccountAction(user.id, { email: user.email }, " ")).toMatchObject({
+      ok: false,
+    });
+    expect(await deleteAccountAction(user.id, { email: "other@example.com" }, "GDPR")).toEqual({
+      ok: false,
+      error: "Type the user's email to confirm",
+    });
+
+    expect(await prisma.user.findUnique({ where: { id: user.id } })).not.toBeNull();
+    expect(await entries()).toEqual([]);
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  it("refuses admins", async () => {
+    const other = await prisma.user.update({
+      where: { id: (await createUser()).id },
+      data: { role: "ADMIN" },
+    });
+    state.admin = admin(state.admin!.id, { permissions: ["users.view", "account.delete"] });
+
+    expect(await deleteAccountAction(other.id, { email: other.email }, "Test")).toEqual({
+      ok: false,
+      error: "Remove this person from the admins first",
+    });
+    expect(await prisma.user.findUnique({ where: { id: other.id } })).not.toBeNull();
   });
 });

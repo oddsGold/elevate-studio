@@ -508,14 +508,15 @@ Usage reset, як у Codex: обнуляє використане за пото�
 
 | Поле | Тип | Навіщо |
 |---|---|---|
-| `userId` | → User, первинний ключ | один trial на акаунт |
+| `id` | text, первинний ключ | |
+| `userId` | → User?, унікальний | один trial на акаунт; при видаленні акаунта → `null`, рядок лишається (trial один на покупця Whop і картку й після видалення) |
 | `provider`, `providerSubscriptionId` | enum `WHOP`, text | підписка, з якою почався trial (або відхилений trial) |
 | `whopMemberId` | text?, індекс | покупець Whop — trial один на покупця |
 | `cardFingerprint` | text?, індекс | відбиток картки Whop — trial один на картку; дописується, щойно Whop його знає |
 | `deniedAt` | timestamptz? | trial відхилено (покупець або картка вже мали trial на іншому акаунті) |
 | `createdAt` | timestamptz | |
 
-Рядок пишеться, коли стартує trial (або коли його відхилено). Користувачу, у якого рядок уже є, оформлення відкривається без trial.
+Рядок пишеться, коли стартує trial (або коли його відхилено). Користувачу, у якого рядок уже є, оформлення відкривається без trial. Пошук «trial на іншому акаунті» бере й рядки без `userId` (`otherClaims`).
 
 ### 8.4 Квота сховища
 
@@ -570,7 +571,7 @@ Usage reset, як у Codex: обнуляє використане за пото�
 
 Картка користувача (А2.3) окремих таблиць не має: читає `User`, `Account`, `Session` (з `city` / `country`), `Subscription`, `AccessGrant`, `TrialClaim` (зв'язані акаунти — той самий `cardFingerprint` або `whopMemberId`), `UsagePeriod`, `UsageEntry`, `UsageReset`, `Project`, `Asset`, `ProcessingJob`; нічого не пише (новий тиждень відкриває лише платформа).
 
-Головна адмінки (А1): `UserActivityDay` (`user_activity_day`) — день (UTC, `date`), коли людина користувалася платформою чи редактором: один рядок на людину на день (`@@id([userId, day])`), пише `markActive` з `viewerFrom` (суперкористувача немає — він не в БД); видалення акаунта видаляє і його дні. `DailyStat` (`daily_stat`) — знімок дня: `users`, `storageBytes` (сума `User.storageUsedBytes`); Vercel Cron `GET /api/cron/stats` щогодини о :55 перезаписує рядок поточного дня, тож лишається число на кінець дня. Обидві таблиці починають наповнюватись із дня викладання; «активні за 7 / 30 днів» додатково беруть `Session.updatedAt` і `Project.lastOpenedAt`, тож працюють і для днів до того. Витрати на обробку рахуються з `ProcessingJob` (час роботи × ціна машини з `PROCESSING_MACHINES`; задачі одного запуску — один раз), а не з `UsageEntry`, бо задачі суперкористувача в облік ліміту не потрапляють.
+Головна адмінки (А1): `UserActivityDay` (`user_activity_day`) — день (UTC, `date`), коли людина користувалася платформою чи редактором: один рядок на людину на день (`@@id([userId, day])`), пише `markActive` з `viewerFrom` (суперкористувача немає — він не в БД); видалення акаунта видаляє і його дні. `DailyStat` (`daily_stat`) — знімок дня: `users`, `storageBytes` (сума `User.storageUsedBytes`); Vercel Cron `GET /api/cron/stats` щогодини о :55 перезаписує рядок поточного дня, тож лишається число на кінець дня. Обидві таблиці починають наповнюватись із дня викладання; «активні за 7 / 30 днів» додатково беруть `Session.updatedAt` і `Project.lastOpenedAt`, тож працюють і для днів до того. Витрати на обробку рахуються з `ProcessingJob` (час роботи × ціна машини з `PROCESSING_MACHINES`; задачі одного запуску — один раз), а не з `UsageEntry`, бо задачі суперкористувача в облік ліміту не потрапляють. `DeletedProcessingCost` (`deleted_processing_cost`) — день, `cloudflareMicroUsd`, `runpodMicroUsd`: витрати видалених акаунтів (дописуються при видаленні, А2.8), графік і суми головної їх додають. `StoragePurge` (`storage_purge`) — префікс сховища видаленого акаунта і `runAfter`: Vercel Cron `GET /api/cron/storage` ще раз видаляє все під префіксом, коли настав час, і прибирає рядок.
 
 Інших окремих таблиць поки не потрібно: адмін читає `User`, `Project`, `Subscription`, `UsagePeriod`, `UsageEntry`, `AiRun`; ручні корекції — через `UsageEntry ADJUSTMENT` з `units.reason` і `units.adminId`. Безкоштовний доступ — список, видати (пошта, план або «без обмежень», дата кінця, нотатка), зняти — через функції з §8.6.
 

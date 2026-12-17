@@ -3,6 +3,7 @@ import { prisma } from "@/server/db";
 import type { Prisma, Subscription, SubscriptionStatus } from "@/server/generated/prisma/client";
 import { BILLING } from "@/shared/constants/plans";
 import { USAGE_RESET } from "./catalog";
+import { otherClaims } from "./trial-claims";
 import { applyResetPayment } from "./usage-reset";
 import { isWhopNotFound, planOfWhopVariant, subscriptionStatusFromWhop } from "./whop";
 
@@ -55,6 +56,10 @@ export type SyncResult =
   | { outcome: "ignored"; reason: string };
 
 const WHOP_OPEN_STATUSES = ["trialing", "active", "past_due", "unresolved", "canceling"];
+
+export function isOpenWhopStatus(status: string) {
+  return WHOP_OPEN_STATUSES.includes(status);
+}
 
 export const PLAN_CHANGE = "plan_change";
 
@@ -143,7 +148,7 @@ async function trialUsedElsewhere(
   ];
   if (!matches.length) return false;
   const claim = await prisma.trialClaim.findFirst({
-    where: { userId: { not: userId }, deniedAt: null, OR: matches },
+    where: { AND: [otherClaims(userId), { OR: matches }], deniedAt: null },
     select: { userId: true },
   });
   return Boolean(claim);

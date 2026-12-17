@@ -1,6 +1,6 @@
 "use server";
 
-import { ApiError, badRequest } from "@/server/http/errors";
+import { ApiError, badRequest, notFound } from "@/server/http/errors";
 import {
   blockUser,
   changeEmail,
@@ -10,15 +10,19 @@ import {
   signOutEverywhere,
   unblockUser,
 } from "@/server/modules/accounts";
+import { deleteAccount } from "@/server/modules/accounts/deletion";
 import {
+  sendAccountDeletedNotice,
   sendEmailChangeConfirmation,
   sendEmailChangedNotice,
   sendPasswordResetEmail,
 } from "@/server/modules/auth/emails";
+import { formatBytes } from "@/shared/lib/format";
 import { runAdminAction } from "@admin/server/actions";
 import { adminEnv } from "@admin/server/env";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const DELETE_TIMEOUT_MS = 120_000;
 
 function platformUrl(path: string) {
   if (!adminEnv.PLATFORM_URL) throw new ApiError(503, "PLATFORM_URL is not set for the admin");
@@ -160,4 +164,41 @@ export async function resetTwoFactorAction(userId: string, reason: string) {
       };
     },
   );
+}
+
+export async function deleteAccountAction(
+  userId: string,
+  { email }: { email: string },
+  reason: string,
+) {
+  const result = await runAdminAction(
+    { access: "account.delete", action: "account.delete", reason, timeoutMs: DELETE_TIMEOUT_MS },
+    async ({ admin, db }) => {
+      const user = await db.user.findUnique({ where: { id: userId }, select: { email: true } });
+      if (!user) throw notFound("User");
+      if (email.trim().toLowerCase() !== user.email) {
+        throw badRequest("Type the user's email to confirm");
+      }
+      const deleted = await deleteAccount(db, { userId, byUserId: admin.root ? null : admin.id });
+      return {
+        data: { email: deleted.user.email },
+        target: targetOf(deleted.user),
+        details: {
+          files: deleted.files,
+          freed: formatBytes(Number(deleted.bytes)),
+          ...(deleted.cancelledMembership && {
+            subscription: "Cancelled in Whop right away",
+            membership: deleted.cancelledMembership,
+          }),
+          ...(deleted.grantsRevoked > 0 && { grants: "Taken away" }),
+        },
+      };
+    },
+  );
+  if (result.ok) {
+    await sendAccountDeletedNotice(result.data.email).catch((err: unknown) => {
+      console.error("Account deleted notice not sent:", err);
+    });
+  }
+  return result;
 }

@@ -63,6 +63,7 @@ async function UserCard({
               passwordReset: can(admin, "account.passwordReset"),
               signOut: can(admin, "account.signOut"),
               block: can(admin, "account.block"),
+              delete: can(admin, "account.delete"),
             }}
             subscriptionActions={{
               cancelAtPeriodEnd: can(admin, "billing.cancelAtPeriodEnd"),

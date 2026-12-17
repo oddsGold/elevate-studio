@@ -3,7 +3,7 @@ import type { ButtonHTMLAttributes, ReactNode } from "react";
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   children: ReactNode;
   size?: "sm" | "md";
-  variant?: "primary" | "outline" | "success";
+  variant?: "primary" | "outline" | "success" | "danger";
   startIcon?: ReactNode;
   endIcon?: ReactNode;
   disabled?: boolean;
@@ -30,6 +30,7 @@ export default function Button({
     outline:
       "bg-white text-gray-700 ring-1 ring-inset ring-gray-300 hover:bg-gray-50 dark:bg-gray-800 dark:text-gray-400 dark:ring-gray-700 dark:hover:bg-white/[0.03] dark:hover:text-gray-300",
     success: "bg-green-500 text-white shadow-theme-xs hover:bg-green-600 disabled:bg-green-300",
+    danger: "bg-error-600 text-white shadow-theme-xs hover:bg-error-500",
   };
 
   return (

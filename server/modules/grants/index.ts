@@ -114,6 +114,23 @@ export async function revokeAccess(
   return revoked[0];
 }
 
+export async function revokeEmailAccess(
+  db: Db,
+  email: string,
+  { byUserId = null }: { byUserId?: string | null } = {},
+  now = new Date(),
+) {
+  const { count } = await db.accessGrant.updateMany({
+    where: {
+      email: emailOf(email),
+      revokedAt: null,
+      OR: [{ endsAt: null }, { endsAt: { gt: now } }],
+    },
+    data: { revokedAt: now, revokedById: byUserId },
+  });
+  return count;
+}
+
 export async function moveGrants(
   tx: Prisma.TransactionClient,
   { from, to }: { from: string; to: string },

@@ -27,7 +27,7 @@ export const PERMISSION_GROUPS = [
       { key: "account.signOut", label: "Sign the user out of all devices" },
       { key: "account.block", label: "Block and unblock" },
       { key: "account.changeEmail", label: "Change the user's email" },
-      { key: "account.delete", label: "Delete the account with its files", soon: true },
+      { key: "account.delete", label: "Delete the account with its files" },
     ],
   },
   {

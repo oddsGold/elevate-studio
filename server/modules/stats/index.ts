@@ -1,5 +1,6 @@
 import "server-only";
-import { prisma } from "@/server/db";
+import { prisma, type Db } from "@/server/db";
+import { Prisma } from "@/server/generated/prisma/client";
 import { RUNPOD_JOB_TYPES } from "@/server/modules/processing/dispatch";
 import { PROCESSING_MACHINES, type ProcessingMachine } from "@/shared/constants/plans";
 
@@ -77,18 +78,23 @@ function machineCost(machine: ProcessingMachine, seconds: number) {
   return Math.round(Math.max(0, seconds) * PROCESSING_MACHINES[machine].microUsdPerSecond);
 }
 
-async function processingByDay(since: Date, now: Date): Promise<ProcessingDay[]> {
-  const rows = await prisma.$queryRaw<{ day: Date; runpod: boolean; seconds: number }[]>`
+type ProcessingRow = { day: Date; runpod: boolean; seconds: number };
+
+function processingRows(db: Db, where: Prisma.Sql, now: Date) {
+  return db.$queryRaw<ProcessingRow[]>`
     SELECT "day", "runpod", sum("seconds")::float8 AS "seconds" FROM (
       SELECT date_trunc('day', "startedAt")::date AS "day",
              "type"::text = ANY(${RUNPOD_TYPES}) AS "runpod",
              EXTRACT(EPOCH FROM max(COALESCE("finishedAt", ${now})) - "startedAt") AS "seconds"
       FROM "processing_job"
-      WHERE "startedAt" >= ${since}
+      WHERE ${where}
       GROUP BY "assetId", "startedAt", 2
     ) AS "runs"
     GROUP BY "day", "runpod"
   `;
+}
+
+function costByDay(rows: ProcessingRow[]) {
   const byDay = new Map<string, ProcessingDay>();
   for (const row of rows) {
     const day = dayKey(row.day);
@@ -97,7 +103,42 @@ async function processingByDay(since: Date, now: Date): Promise<ProcessingDay[]>
     else entry.cloudflareMicroUsd += machineCost("CLOUDFLARE_STANDARD_2", row.seconds);
     byDay.set(day, entry);
   }
+  return byDay;
+}
+
+async function processingByDay(since: Date, now: Date): Promise<ProcessingDay[]> {
+  const byDay = costByDay(await processingRows(prisma, Prisma.sql`"startedAt" >= ${since}`, now));
+  const deleted = await prisma.deletedProcessingCost.findMany({ where: { day: { gte: since } } });
+  for (const row of deleted) {
+    const day = dayKey(row.day);
+    const entry = byDay.get(day) ?? { day, cloudflareMicroUsd: 0, runpodMicroUsd: 0 };
+    entry.cloudflareMicroUsd += Number(row.cloudflareMicroUsd);
+    entry.runpodMicroUsd += Number(row.runpodMicroUsd);
+    byDay.set(day, entry);
+  }
   return [...byDay.values()];
+}
+
+export async function keepProcessingCost(db: Db, userId: string, now = new Date()) {
+  const where = Prisma.sql`"userId" = ${userId} AND "startedAt" IS NOT NULL`;
+  const days = [...costByDay(await processingRows(db, where, now)).values()];
+  for (const { day, cloudflareMicroUsd, runpodMicroUsd } of days) {
+    const cloudflare = BigInt(cloudflareMicroUsd);
+    const runpod = BigInt(runpodMicroUsd);
+    await db.deletedProcessingCost.upsert({
+      where: { day: new Date(`${day}T00:00:00Z`) },
+      create: {
+        day: new Date(`${day}T00:00:00Z`),
+        cloudflareMicroUsd: cloudflare,
+        runpodMicroUsd: runpod,
+      },
+      update: {
+        cloudflareMicroUsd: { increment: cloudflare },
+        runpodMicroUsd: { increment: runpod },
+      },
+    });
+  }
+  return days.reduce((sum, day) => sum + day.cloudflareMicroUsd + day.runpodMicroUsd, 0);
 }
 
 async function countByDay(sql: Promise<{ day: Date; count: number }[]>) {

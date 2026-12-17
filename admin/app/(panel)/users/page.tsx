@@ -176,13 +176,19 @@ async function UsersTable({ query }: { query: UserListQuery }) {
 
 export default async function UsersPage({ searchParams }: PageProps<"/users">) {
   const admin = await requireAdmin("users.view");
-  const query = parseUserQuery(await searchParams);
+  const params = await searchParams;
+  const query = parseUserQuery(params);
   const exportParams = userQueryParams({ ...query, page: undefined, pageSize: undefined });
   const exportHref = `/users/export${exportParams.size ? `?${exportParams}` : ""}`;
 
   return (
     <>
       <PageBreadcrumb breadcrumbs={[{ title: "Dashboard", href: "/" }, { title: "Users" }]} />
+      {params.deleted === "1" && (
+        <p className="border-success-500 bg-success-50 text-success-600 dark:border-success-500/30 dark:bg-success-500/15 dark:text-success-500 mb-6 rounded-lg border px-4 py-3 text-sm">
+          The account and its files were deleted.
+        </p>
+      )}
       <div className="rounded-2xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-white/[0.03]">
         <CrudToolbar
           fields={FILTERS}
