@@ -26,7 +26,43 @@ export type MediaInfo = {
   rotation?: number;
 };
 
-export async function probe(file: string): Promise<MediaInfo> {
+const knownSeconds = (value: string | undefined) => {
+  const seconds = Number(value);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+};
+
+export function lastProgressSeconds(progress: string) {
+  const times = [...progress.matchAll(/^out_time_us=(\d+)$/gm)].map((match) => Number(match[1]));
+  return Math.max(0, ...times) / 1_000_000;
+}
+
+export async function readDuration(file: string) {
+  const progress = await run("ffmpeg", [
+    "-v",
+    "error",
+    "-nostdin",
+    "-i",
+    file,
+    "-map",
+    "0:v?",
+    "-map",
+    "0:a?",
+    "-c",
+    "copy",
+    "-f",
+    "null",
+    "-progress",
+    "pipe:1",
+    "-nostats",
+    "-",
+  ]);
+  return lastProgressSeconds(progress.toString("utf8"));
+}
+
+export async function probe(
+  file: string,
+  { readToEnd = false }: { readToEnd?: boolean } = {},
+): Promise<MediaInfo> {
   const output = await run("ffprobe", [
     "-v",
     "error",
@@ -54,8 +90,9 @@ export async function probe(file: string): Promise<MediaInfo> {
         video?.tags?.rotate ??
         0,
     ) || 0;
+  const headerSeconds = knownSeconds(info.format?.duration);
   return {
-    durationSeconds: Number(info.format?.duration ?? 0),
+    durationSeconds: headerSeconds || (readToEnd ? await readDuration(file) : 0),
     hasVideo: !!video,
     hasAudio: streams.some((stream) => stream.codec_type === "audio"),
     ...(video?.width && video?.height ? { width: video.width, height: video.height } : {}),
