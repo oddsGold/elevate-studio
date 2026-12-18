@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 30
 
     env:
-      TEMPLATE_ID: ${{ github.ref == 'refs/heads/main' && vars.RUNPOD_TEMPLATE_PRODUCTION || vars.RUNPOD_TEMPLATE_STAGING }}
+      ENDPOINT_ID: ${{ github.ref == 'refs/heads/main' && 'uetnif0q2123e1' || 'j1r5x6amh1p5so' }}
       RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
 
     steps:
@@ -55,13 +55,14 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Point the Runpod template at the image
+      - name: Point the Runpod endpoint at the image
+        shell: bash
         run: |
-          if [ -z "$TEMPLATE_ID" ] || [ -z "$RUNPOD_API_KEY" ]; then
-            echo "::warning title=Runpod (${GITHUB_REF_NAME})::RUNPOD_API_KEY or the template variable is not set, so the endpoint keeps its old image."
+          if [ -z "$RUNPOD_API_KEY" ]; then
+            echo "::warning title=Runpod (${GITHUB_REF_NAME})::RUNPOD_API_KEY is not set, so the endpoint keeps its old image."
             exit 0
           fi
-          curl --fail-with-body -sS -X PATCH "https://rest.runpod.io/v1/templates/$TEMPLATE_ID" \
+          curl --fail-with-body -sS --retry 3 --retry-all-errors -X PATCH "https://api.runpod.io/v2/serverless/$ENDPOINT_ID" \
             -H "authorization: Bearer $RUNPOD_API_KEY" \
             -H "content-type: application/json" \
-            -d "{\"imageName\": \"$IMAGE:$GITHUB_SHA\"}" | jq '{id, name, imageName}'
+            -d "{\"image\": \"$IMAGE:$GITHUB_SHA\"}" | jq '{id, name, image, version}'
