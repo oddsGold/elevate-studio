@@ -110,6 +110,7 @@ describe("runJobs", () => {
 
     expect(tools.download).toHaveBeenCalledTimes(1);
     expect(tools.probe).toHaveBeenCalledTimes(1);
+    expect(tools.probe).toHaveBeenCalledWith(expect.any(String), { readToEnd: true });
     expect(tools.upload.mock.calls.map((call) => call[0])).toEqual([
       "https://r2.test/thumb",
       "https://r2.test/wave",
@@ -237,6 +238,18 @@ describe("runJobs", () => {
     await runJobs(["p1"], tools);
 
     expect(tools.probe).not.toHaveBeenCalledWith(SOURCE);
+    expect(tools.makeProxyLevels).toHaveBeenCalledTimes(1);
+    expect(completed[0][1].status).toBe("succeeded");
+  });
+
+  it("downloads a file whose link has no duration instead of deferring it", async () => {
+    const unknown: MediaInfo = { durationSeconds: 0, hasVideo: true, hasAudio: true };
+    const { tools, completed } = setup([proxyJob()], { remote: unknown, local: SHORT });
+
+    await runJobs(["p1"], tools);
+
+    expect(tools.probe).toHaveBeenCalledWith(SOURCE);
+    expect(tools.download).toHaveBeenCalledTimes(1);
     expect(tools.makeProxyLevels).toHaveBeenCalledTimes(1);
     expect(completed[0][1].status).toBe("succeeded");
   });

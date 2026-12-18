@@ -169,7 +169,7 @@ export async function runJobs(jobIds: string[], tools: JobTools): Promise<JobsRe
     let info: MediaInfo;
     try {
       await step("download", () => tools.download(source, local));
-      info = await step("probe", () => tools.probe(local));
+      info = await step("probe", () => tools.probe(local, { readToEnd: true }));
     } catch (err) {
       for (const job of rest) {
         await platform.complete(job.id, { status: "failed", error: errorText(err) });
