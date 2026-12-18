@@ -10,6 +10,7 @@ import {
 import { assertStorageAvailable, getAccess } from "@/server/modules/access";
 import { queueAssetProcessing } from "@/server/modules/processing";
 import { requireOwnedProject } from "@/server/modules/projects";
+import { assertUploadsOpen } from "@/server/modules/system";
 import {
   abortMultipartUpload,
   assetSourceKey,
@@ -73,6 +74,7 @@ export async function presignUpload(
   { unlimited = false }: UploadOptions = {},
 ) {
   const { filename, mimeType, fileSize, targetId } = uploadPresignSchema.parse(input);
+  await assertUploadsOpen();
   if (fileSize > MAX_UPLOAD_BYTES) {
     throw payloadTooLarge("File too large", { code: "FILE_TOO_LARGE", maxSize: MAX_UPLOAD_BYTES });
   }

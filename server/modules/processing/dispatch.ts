@@ -2,6 +2,7 @@ import "server-only";
 import { prisma } from "@/server/db";
 import { env } from "@/server/env";
 import type { ProcessingJob, ProcessingJobType } from "@/server/generated/prisma/client";
+import { processingPaused } from "@/server/modules/system";
 import { runpodConfigured, startRunpodJob } from "./runpod";
 import { SIGNATURE_HEADER, signProcessingRequest, TIMESTAMP_HEADER } from "./signature";
 
@@ -90,6 +91,7 @@ async function dispatchToWorker(jobs: DispatchedJob[]): Promise<string[]> {
 }
 
 export async function dispatchJobs(jobs: DispatchedJob[]): Promise<string[]> {
+  if (jobs.length === 0 || (await processingPaused())) return [];
   const proxies = jobs.filter((job) => runsOnRunpod(job.type));
   const rest = jobs.filter((job) => !runsOnRunpod(job.type));
   const [runpod, worker] = await Promise.all([dispatchToRunpod(proxies), dispatchToWorker(rest)]);

@@ -2,6 +2,7 @@ import {
   History,
   KeyRound,
   LayoutDashboard,
+  Power,
   ShieldCheck,
   Users,
   type LucideIcon,
@@ -27,4 +28,5 @@ export const navItems: NavItem[] = [
   { name: "Admins", icon: ShieldCheck, path: "/admins", access: "owner" },
   { name: "Roles", icon: KeyRound, path: "/roles", access: "owner" },
   { name: "Activity", icon: History, path: "/activity", access: "audit.view" },
+  { name: "System", icon: Power, path: "/system", access: "system.switches" },
 ];

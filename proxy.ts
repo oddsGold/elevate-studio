@@ -1,9 +1,32 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
+import { getSwitches } from "@/server/modules/system";
+import { viewerFrom } from "@/server/viewer";
 import { SERVICE_ACCOUNT_COOKIE } from "@/shared/constants/service-account";
 
-export function proxy(request: NextRequest) {
+const OPEN_IN_MAINTENANCE = ["/login"];
+const SIGNED_IN_PATHS = ["/editor", "/projects", "/usage", "/billing", "/settings", "/storage"];
+
+function needsSession(pathname: string) {
+  return (
+    pathname === "/" ||
+    SIGNED_IN_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`))
+  );
+}
+
+async function underMaintenance(request: NextRequest) {
+  if (!(await getSwitches()).maintenance) return false;
+  const viewer = await viewerFrom(request.headers).catch(() => null);
+  return !viewer || viewer.serviceAccount || viewer.role !== "ADMIN";
+}
+
+export async function proxy(request: NextRequest) {
   const { pathname, search, searchParams } = request.nextUrl;
+
+  if (!OPEN_IN_MAINTENANCE.includes(pathname) && (await underMaintenance(request))) {
+    return NextResponse.rewrite(new URL("/maintenance", request.url));
+  }
+  if (!needsSession(pathname)) return NextResponse.next();
 
   if (pathname === "/") {
     const error = searchParams.get("error");
@@ -24,13 +47,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: [
-    "/",
-    "/editor",
-    "/projects/:path*",
-    "/usage/:path*",
-    "/billing/:path*",
-    "/settings/:path*",
-    "/storage/:path*",
-  ],
+  matcher: ["/((?!api/|_next/|.*\\.).*)"],
 };
