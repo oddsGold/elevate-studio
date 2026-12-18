@@ -46,6 +46,10 @@ export const PERMISSION_GROUPS = [
     name: "Activity",
     permissions: [{ key: "audit.view", label: "See the admin activity log" }],
   },
+  {
+    name: "System",
+    permissions: [{ key: "system.switches", label: "Turn emergency switches on and off" }],
+  },
 ] as const;
 
 export type Permission = (typeof PERMISSION_GROUPS)[number]["permissions"][number]["key"];

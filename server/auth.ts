@@ -7,6 +7,7 @@ import { prisma } from "@/server/db";
 import { env } from "@/server/env";
 import { BLOCKED_MESSAGE, isBlocked } from "@/server/modules/accounts";
 import { requestLocation } from "@/server/modules/auth/location";
+import { getSwitches, SIGNUP_CLOSED_MESSAGE } from "@/server/modules/system";
 import {
   checkServiceAccountPassword,
   isServiceAccountEmail,
@@ -94,6 +95,9 @@ export const auth = betterAuth({
         return ctx.json({ redirect: false, token: null });
       }
       if (ctx.path !== "/sign-up/email") return;
+      if ((await getSwitches()).signupClosed) {
+        throw new APIError("FORBIDDEN", { code: "SIGNUP_CLOSED", message: SIGNUP_CLOSED_MESSAGE });
+      }
       const email = String(ctx.body?.email ?? "").toLowerCase();
       const existing =
         isServiceAccountEmail(email) ||
@@ -114,7 +118,17 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
-        before: async (user) => (isServiceAccountEmail(user.email) ? false : undefined),
+        before: async (user, ctx) => {
+          if (isServiceAccountEmail(user.email)) return false;
+          if (!(await getSwitches()).signupClosed) return;
+          if (ctx?.request?.method === "GET") {
+            throw ctx.redirect(new URL("/login?error=SIGNUP_CLOSED", ctx.context.baseURL).href);
+          }
+          throw new APIError("FORBIDDEN", {
+            code: "SIGNUP_CLOSED",
+            message: SIGNUP_CLOSED_MESSAGE,
+          });
+        },
       },
     },
     session: {

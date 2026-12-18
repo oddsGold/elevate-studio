@@ -21,7 +21,7 @@ export type AuditActor = {
   role?: string | null;
 };
 
-export type AuditTarget = { type: "user" | "role"; id: string; label: string };
+export type AuditTarget = { type: "user" | "role" | "switch"; id: string; label: string };
 
 export type AuditRequest = { ipAddress: string | null; userAgent: string | null };
 

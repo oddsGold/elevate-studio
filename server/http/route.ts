@@ -15,6 +15,7 @@ import {
   TIMESTAMP_HEADER,
   verifyProcessingRequest,
 } from "@/server/modules/processing/signature";
+import { getSwitches, maintenanceError } from "@/server/modules/system";
 import { actingUserId, viewerFrom, type Viewer } from "@/server/viewer";
 
 type Params = Record<string, string | string[]>;
@@ -44,6 +45,10 @@ export function authedRoute<P extends Params = Params>(
   return route<P>(async (req, ctx) => {
     const viewer = await viewerFrom(req.headers);
     if (!viewer) throw unauthorized();
+    if (viewer.serviceAccount || viewer.role !== "ADMIN") {
+      const { maintenance } = await getSwitches();
+      if (maintenance) throw maintenanceError(maintenance.note);
+    }
     if (options.role && (viewer.serviceAccount || viewer.role !== options.role)) throw forbidden();
     return handler(req, { ...ctx, viewer });
   });

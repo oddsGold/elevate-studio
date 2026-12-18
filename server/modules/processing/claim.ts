@@ -14,6 +14,7 @@ import {
   proxyRangeKey,
 } from "@/server/modules/assets/derived";
 import { assetDerivedKey, presignGet, presignPut } from "@/server/storage";
+import { processingPaused } from "@/server/modules/system";
 import { jobClaimSchema, PROXY_OUTPUTS, type ProxyOutput } from "@/shared/schemas/processing";
 import { PROCESSING_OUTPUTS } from "./complete";
 import { closeJobUsage, reserveJobUsage } from "./usage";
@@ -99,6 +100,7 @@ export async function claimProcessingJobs(input: unknown) {
     await closeJobUsage(active.map((job) => job.id));
     return { asset: file, source: null, jobs: [] };
   }
+  if (await processingPaused()) return { asset: file, source: null, jobs: [] };
 
   const claimable = active.filter(
     (job) =>

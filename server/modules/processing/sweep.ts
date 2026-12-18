@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "@/server/db";
+import { getSwitches, processingResumedRecently } from "@/server/modules/system";
 import type { ProcessingJobStatus } from "@/server/generated/prisma/client";
 import { MAX_JOB_ATTEMPTS } from "./complete";
 import { type DispatchedJob, dispatchJobs, mediaWorkerConfigured, runsOnRunpod } from "./dispatch";
@@ -50,19 +51,23 @@ export async function sweepProcessingJobs(now = new Date()) {
     select: { id: true },
   });
 
-  const neverPickedUp = await prisma.processingJob.updateManyAndReturn({
-    where: {
-      status: "QUEUED",
-      createdAt: { lt: before(QUEUED_LIMIT_MS) },
-      OR: [{ startedAt: null }, { startedAt: { lt: before(QUEUED_LIMIT_MS) } }],
-    },
-    data: {
-      status: "FAILED",
-      error: "Media worker did not pick up the job",
-      finishedAt: now,
-    },
-    select: { id: true },
-  });
+  const switches = await getSwitches();
+  const holdQueue = switches.processingPaused || processingResumedRecently(switches, now);
+  const neverPickedUp = holdQueue
+    ? []
+    : await prisma.processingJob.updateManyAndReturn({
+        where: {
+          status: "QUEUED",
+          createdAt: { lt: before(QUEUED_LIMIT_MS) },
+          OR: [{ startedAt: null }, { startedAt: { lt: before(QUEUED_LIMIT_MS) } }],
+        },
+        data: {
+          status: "FAILED",
+          error: "Media worker did not pick up the job",
+          finishedAt: now,
+        },
+        select: { id: true },
+      });
 
   const silent = {
     status: "RUNNING" as const,

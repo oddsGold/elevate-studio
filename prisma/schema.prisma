@@ -659,3 +659,21 @@ model StoragePurge {
   @@index([runAfter])
   @@map("storage_purge")
 }
+
+enum SystemSwitchKey {
+  SIGNUP_CLOSED
+  UPLOADS_PAUSED
+  PROCESSING_PAUSED
+  MAINTENANCE
+}
+
+model SystemSwitch {
+  key         SystemSwitchKey @id
+  onAt        DateTime?
+  offAt       DateTime?
+  note        String?
+  changedById String?
+  updatedAt   DateTime        @updatedAt
+
+  @@map("system_switch")
+}

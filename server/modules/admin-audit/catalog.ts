@@ -10,6 +10,7 @@ export const AUDIT_GROUPS = [
   "Usage and access",
   "Account",
   "Billing",
+  "System",
 ] as const;
 
 export const AUDIT_ACTIONS = {
@@ -87,6 +88,16 @@ export const AUDIT_ACTIONS = {
   },
   "billing.refund": { label: "Refunded a payment", group: "Billing", reason: "required" },
   "billing.retry": { label: "Retried a failed payment", group: "Billing", reason: "required" },
+  "system.switchOn": {
+    label: "Turned on an emergency switch",
+    group: "System",
+    reason: "required",
+  },
+  "system.switchOff": {
+    label: "Turned off an emergency switch",
+    group: "System",
+    reason: "required",
+  },
 } as const satisfies Record<
   string,
   { label: string; group: (typeof AUDIT_GROUPS)[number]; reason: ReasonRule }
