@@ -229,6 +229,10 @@ describe("getUserCard", () => {
     await job(user.id, live, "FAILED", daysAgo(2));
     await job(user.id, live, "FAILED", daysAgo(45));
     await job(user.id, live, "SUCCEEDED", daysAgo(1));
+    await prisma.processingJob.updateMany({
+      where: { status: "SUCCEEDED" },
+      data: { startedAt: daysAgo(1), finishedAt: new Date(daysAgo(1).getTime() + 20_000) },
+    });
 
     const card = await getUserCard(user.id, options);
 
@@ -241,6 +245,7 @@ describe("getUserCard", () => {
       assetName: "Trip.mp4",
       projectName: "Trip",
     });
+    expect(card?.processing.cost).toEqual({ cloudflareMicroUsd: 0, runpodMicroUsd: 20 * 95 });
   });
 
   it("lists free access given to the user's email", async () => {

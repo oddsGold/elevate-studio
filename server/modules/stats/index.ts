@@ -16,11 +16,11 @@ export function utcDay(date: Date) {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
 }
 
-function daysBefore(day: Date, days: number) {
+export function daysBefore(day: Date, days: number) {
   return new Date(day.getTime() - days * DAY_MS);
 }
 
-function dayKey(day: Date) {
+export function dayKey(day: Date) {
   return day.toISOString().slice(0, 10);
 }
 
@@ -70,11 +70,11 @@ async function activeUsers(since: Date) {
   return row?.count ?? 0;
 }
 
-type ProcessingDay = { day: string; cloudflareMicroUsd: number; runpodMicroUsd: number };
+export type ProcessingDay = { day: string; cloudflareMicroUsd: number; runpodMicroUsd: number };
 
-const RUNPOD_TYPES: string[] = RUNPOD_JOB_TYPES;
+export const RUNPOD_TYPES: string[] = RUNPOD_JOB_TYPES;
 
-function machineCost(machine: ProcessingMachine, seconds: number) {
+export function machineCost(machine: ProcessingMachine, seconds: number) {
   return Math.round(Math.max(0, seconds) * PROCESSING_MACHINES[machine].microUsdPerSecond);
 }
 
@@ -106,7 +106,7 @@ function costByDay(rows: ProcessingRow[]) {
   return byDay;
 }
 
-async function processingByDay(since: Date, now: Date): Promise<ProcessingDay[]> {
+export async function processingByDay(since: Date, now: Date): Promise<ProcessingDay[]> {
   const byDay = costByDay(await processingRows(prisma, Prisma.sql`"startedAt" >= ${since}`, now));
   const deleted = await prisma.deletedProcessingCost.findMany({ where: { day: { gte: since } } });
   for (const row of deleted) {

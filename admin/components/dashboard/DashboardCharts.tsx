@@ -2,7 +2,7 @@
 
 import type { ApexOptions } from "apexcharts";
 import dynamic from "next/dynamic";
-import type { DashboardDay } from "@/server/modules/stats";
+import type { DashboardDay, ProcessingDay } from "@/server/modules/stats";
 import { formatBytes } from "@/shared/lib/format";
 import { useTheme } from "@admin/context/ThemeContext";
 import type { Theme } from "@admin/lib/theme";
@@ -110,6 +110,23 @@ function ChartCard({
   );
 }
 
+export function ProcessingCostChart({ days }: { days: ProcessingDay[] }) {
+  const { theme } = useTheme();
+  const categories = days.map((day) => formatDay(day.day));
+  return (
+    <ChartCard
+      title="Processing cost"
+      desc="What Cloudflare and Runpod cost us per day"
+      type="bar"
+      series={[
+        { name: "Cloudflare", data: days.map((day) => day.cloudflareMicroUsd) },
+        { name: "Runpod", data: days.map((day) => day.runpodMicroUsd) },
+      ]}
+      chartOptions={options(theme, "bar", categories, [BRAND, LIGHT], formatCost, true)}
+    />
+  );
+}
+
 export default function DashboardCharts({ days }: { days: DashboardDay[] }) {
   const { theme } = useTheme();
   const categories = days.map((day) => formatDay(day.day));
@@ -134,16 +151,7 @@ export default function DashboardCharts({ days }: { days: DashboardDay[] }) {
           formatCount(Math.round(value)),
         )}
       />
-      <ChartCard
-        title="Processing cost"
-        desc="What Cloudflare and Runpod cost us per day"
-        type="bar"
-        series={[
-          { name: "Cloudflare", data: days.map((day) => day.cloudflareMicroUsd) },
-          { name: "Runpod", data: days.map((day) => day.runpodMicroUsd) },
-        ]}
-        chartOptions={options(theme, "bar", categories, [BRAND, LIGHT], formatCost, true)}
-      />
+      <ProcessingCostChart days={days} />
       <ChartCard
         title="Storage"
         desc="Files of all users at the end of each day"

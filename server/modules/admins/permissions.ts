@@ -4,6 +4,12 @@ export const PERMISSION_GROUPS = [
     permissions: [{ key: "dashboard.view", label: "See the dashboard" }],
   },
   {
+    name: "Processing",
+    permissions: [
+      { key: "processing.view", label: "See processing time, errors and cost by user" },
+    ],
+  },
+  {
     name: "Users",
     permissions: [
       { key: "users.view", label: "See users and their details" },
