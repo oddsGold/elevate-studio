@@ -8,6 +8,7 @@ import { currentCard, listBillingPayments } from "@/server/modules/billing/manag
 import { PLAN_CHANGE } from "@/server/modules/billing/sync";
 import { otherClaims } from "@/server/modules/billing/trial-claims";
 import { grantStateOf } from "@/server/modules/grants";
+import { userProcessingCost } from "@/server/modules/stats/processing";
 import { findUserRow } from ".";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -18,6 +19,7 @@ export const CARD_GRANTS = 10;
 export const CARD_PROJECTS = 100;
 export const CARD_JOBS = 50;
 export const FAILED_JOBS_DAYS = 30;
+export const PROCESSING_COST_DAYS = 30;
 
 const OPEN_JOB_STATUSES = ["QUEUED", "RUNNING", "DEFERRED"] as const;
 
@@ -214,9 +216,15 @@ async function processing(userId: string, now: Date) {
     assetName: job.asset.originalName,
     projectName: job.project.name,
   });
+  const cost = await userProcessingCost(
+    userId,
+    new Date(now.getTime() - PROCESSING_COST_DAYS * DAY_MS),
+    now,
+  );
   return {
     open: jobs.filter((job) => job.status !== "FAILED").map(item),
     failed: jobs.filter((job) => job.status === "FAILED").map(item),
+    cost,
   };
 }
 

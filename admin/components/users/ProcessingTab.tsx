@@ -1,16 +1,15 @@
-import { FAILED_JOBS_DAYS, type UserCard } from "@/server/modules/admin-users/card";
+import {
+  FAILED_JOBS_DAYS,
+  PROCESSING_COST_DAYS,
+  type UserCard,
+} from "@/server/modules/admin-users/card";
 import ComponentCard from "@admin/components/common/ComponentCard";
-import { Cell, SimpleTable } from "@admin/components/users/CardParts";
+import { formatCost } from "@admin/components/dashboard/format";
+import { JOB_TYPES } from "@admin/components/processing/labels";
+import { Cell, Fields, Note, SimpleTable } from "@admin/components/users/CardParts";
 import { formatDateTime } from "@admin/components/users/format";
 
 type Job = UserCard["processing"]["open"][number];
-
-const TYPES: Record<string, string> = {
-  THUMBNAIL: "Thumbnails",
-  WAVEFORM: "Waveform",
-  PROXY: "Proxy",
-  PROXY_RANGE: "Proxy of a part",
-};
 
 const STATUSES: Record<string, string> = {
   QUEUED: "Queued",
@@ -28,9 +27,25 @@ function JobFile({ job }: { job: Job }) {
 }
 
 export default function ProcessingTab({ user }: { user: UserCard }) {
-  const { open, failed } = user.processing;
+  const { open, failed, cost } = user.processing;
   return (
     <div className="space-y-6">
+      <ComponentCard title={`Cost in the last ${PROCESSING_COST_DAYS} days`}>
+        <div className="space-y-4">
+          <Fields
+            items={[
+              ["Total", formatCost(cost.cloudflareMicroUsd + cost.runpodMicroUsd)],
+              ["Cloudflare", formatCost(cost.cloudflareMicroUsd)],
+              ["Runpod", formatCost(cost.runpodMicroUsd)],
+            ]}
+          />
+          <Note>
+            An estimate of what this person&apos;s files cost us to process: job time × machine
+            price, as on the dashboard. It counts all jobs, also the ones free access or the limit
+            didn&apos;t charge for.
+          </Note>
+        </div>
+      </ComponentCard>
       <ComponentCard title="Running now">
         <SimpleTable
           columns={["File", "Job", "State", "Tries", "Queued", "Started"]}
@@ -41,7 +56,7 @@ export default function ProcessingTab({ user }: { user: UserCard }) {
               <Cell>
                 <JobFile job={job} />
               </Cell>
-              <Cell muted>{TYPES[job.type] ?? job.type}</Cell>
+              <Cell muted>{JOB_TYPES[job.type] ?? job.type}</Cell>
               <Cell muted>{STATUSES[job.status] ?? job.status}</Cell>
               <Cell muted>{job.attempts}</Cell>
               <Cell muted>{formatDateTime(job.createdAt)}</Cell>
@@ -57,7 +72,7 @@ export default function ProcessingTab({ user }: { user: UserCard }) {
               <Cell>
                 <JobFile job={job} />
               </Cell>
-              <Cell muted>{TYPES[job.type] ?? job.type}</Cell>
+              <Cell muted>{JOB_TYPES[job.type] ?? job.type}</Cell>
               <Cell muted>
                 <span className="block max-w-md break-words">{job.error ?? "—"}</span>
               </Cell>

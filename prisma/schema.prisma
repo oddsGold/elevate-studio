@@ -599,6 +599,8 @@ model ProcessingJob {
   @@index([projectId, status])
   @@index([assetId, status])
   @@index([status, dispatchedAt])
+  @@index([status, finishedAt])
+  @@index([startedAt])
   @@index([userId])
   @@map("processing_job")
 }
