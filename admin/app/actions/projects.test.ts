@@ -4,7 +4,7 @@ import { createProject } from "@/server/modules/projects";
 import { createUser, resetDatabase } from "@/test/db";
 import type { Admin } from "@admin/server/session";
 
-const state = vi.hoisted(() => ({ admin: null as Admin | null }));
+const state = vi.hoisted(() => ({ admin: null as Admin | null, storage: true }));
 const files = vi.hoisted(() => ({
   deleteProjectFiles: vi.fn(async () => {}),
   deleteAssetFiles: vi.fn(async () => {}),
@@ -19,6 +19,16 @@ vi.mock("@/server/modules/assets", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/server/modules/assets")>()),
   deleteAssetFiles: files.deleteAssetFiles,
 }));
+
+vi.mock("@/server/env", async (importOriginal) => {
+  const { env } = await importOriginal<typeof import("@/server/env")>();
+  return {
+    env: new Proxy(env, {
+      get: (target, key) =>
+        key === "R2_BUCKET" && !state.storage ? undefined : Reflect.get(target, key),
+    }),
+  };
+});
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
@@ -75,6 +85,7 @@ beforeEach(async () => {
   await resetDatabase();
   files.deleteProjectFiles.mockClear();
   files.deleteAssetFiles.mockClear();
+  state.storage = true;
   const me = await createUser({ email: "admin@example.com" });
   state.admin = admin(me.id);
 });
@@ -140,6 +151,23 @@ describe("project actions", () => {
     expect(
       (await prisma.project.findUniqueOrThrow({ where: { id: project.id } })).deletedAt,
     ).toBeNull();
+    expect(await entries()).toEqual([]);
+  });
+
+  it("deletes nothing when file storage is not configured", async () => {
+    const { owner, project, file } = await projectWithFile();
+    state.storage = false;
+
+    const refused = { ok: false, error: "File storage is not configured. Nothing was deleted." };
+    expect(await deleteFileAction(project.id, file.id, "Spam")).toEqual(refused);
+    expect(await deleteProjectAction(project.id, "Spam")).toEqual(refused);
+
+    expect(files.deleteProjectFiles).not.toHaveBeenCalled();
+    expect(files.deleteAssetFiles).not.toHaveBeenCalled();
+    expect((await prisma.asset.findUniqueOrThrow({ where: { id: file.id } })).deletedAt).toBeNull();
+    expect(
+      (await prisma.user.findUniqueOrThrow({ where: { id: owner.id } })).storageUsedBytes,
+    ).toBe(4000n);
     expect(await entries()).toEqual([]);
   });
 });
