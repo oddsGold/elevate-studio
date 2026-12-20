@@ -183,7 +183,11 @@ export default function CrudToolbar({
 
   return (
     <>
-      <div className="flex flex-wrap items-start justify-end gap-2 px-5 pt-5">
+      <div
+        className={`flex flex-wrap items-start justify-end gap-2 px-5 pt-5 ${
+          fields.length === 0 && !actions ? "hidden" : ""
+        }`}
+      >
         <div className="flex flex-1 flex-wrap justify-end gap-2">
           {chips.map((chip) => (
             <button
@@ -208,10 +212,12 @@ export default function CrudToolbar({
               Clear filters
             </button>
           )}
-          <button type="button" className={chipClass} onClick={() => setOpen(true)}>
-            <SlidersHorizontal className="h-4 w-4" />
-            Filters
-          </button>
+          {fields.length > 0 && (
+            <button type="button" className={chipClass} onClick={() => setOpen(true)}>
+              <SlidersHorizontal className="h-4 w-4" />
+              Filters
+            </button>
+          )}
           {actions}
         </div>
       </div>

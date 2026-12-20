@@ -18,6 +18,14 @@ export const PERMISSION_GROUPS = [
     ],
   },
   {
+    name: "Projects",
+    permissions: [
+      { key: "projects.view", label: "See projects and their files" },
+      { key: "projects.download", label: "Download users' files" },
+      { key: "projects.delete", label: "Delete projects and files" },
+    ],
+  },
+  {
     name: "Usage and access",
     permissions: [
       { key: "usage.adjust", label: "Correct the weekly usage" },

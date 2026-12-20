@@ -49,6 +49,10 @@ const DETAIL_LABELS: Record<string, string> = {
   freed: "Space freed",
   subscription: "Subscription",
   note: "Note for users",
+  project: "Project",
+  projectId: "Project ID",
+  file: "File",
+  size: "Size",
 };
 
 const PERMISSION_LABELS = new Map<string, string>(

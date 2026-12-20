@@ -7,6 +7,7 @@ export const AUDIT_GROUPS = [
   "Admins",
   "Roles",
   "Users",
+  "Projects",
   "Usage and access",
   "Account",
   "Billing",
@@ -36,6 +37,9 @@ export const AUDIT_ACTIONS = {
   "role.delete": { label: "Deleted a role", group: "Roles", reason: "optional" },
   "users.export": { label: "Exported users to CSV", group: "Users", reason: "none" },
   "users.note": { label: "Wrote a note", group: "Users", reason: "none" },
+  "project.downloadFile": { label: "Downloaded a file", group: "Projects", reason: "none" },
+  "project.deleteFile": { label: "Deleted a file", group: "Projects", reason: "required" },
+  "project.delete": { label: "Deleted a project", group: "Projects", reason: "required" },
   "usage.adjust": {
     label: "Corrected the weekly usage",
     group: "Usage and access",

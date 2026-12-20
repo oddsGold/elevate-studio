@@ -1,5 +1,6 @@
 import {
   Cpu,
+  FolderOpen,
   History,
   KeyRound,
   LayoutDashboard,
@@ -26,6 +27,7 @@ export interface NavItem {
 export const navItems: NavItem[] = [
   { name: "Dashboard", icon: LayoutDashboard, path: "/" },
   { name: "Users", icon: Users, path: "/users", access: "users.view" },
+  { name: "Projects", icon: FolderOpen, path: "/projects", access: "projects.view" },
   { name: "Processing", icon: Cpu, path: "/processing", access: "processing.view" },
   { name: "Admins", icon: ShieldCheck, path: "/admins", access: "owner" },
   { name: "Roles", icon: KeyRound, path: "/roles", access: "owner" },
