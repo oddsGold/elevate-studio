@@ -1,9 +1,10 @@
 import "server-only";
+import type { Db } from "@/server/db";
 import type { Prisma } from "@/server/generated/prisma/client";
 import { deletePrefix, projectPrefix } from "@/server/storage";
 
 export async function markProjectsDeleted(
-  tx: Prisma.TransactionClient,
+  tx: Db,
   ownerId: string,
   where: Prisma.ProjectWhereInput,
 ) {

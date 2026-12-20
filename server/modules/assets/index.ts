@@ -1,5 +1,6 @@
 import "server-only";
-import { prisma } from "@/server/db";
+import { prisma, type Db } from "@/server/db";
+import type { Asset } from "@/server/generated/prisma/client";
 import { notFound } from "@/server/http/errors";
 import { assetsProcessing, proxyRangeStatus } from "@/server/modules/processing";
 import { requireOwnedProject } from "@/server/modules/projects";
@@ -81,39 +82,44 @@ export async function deleteProjectAsset(userId: string, projectId: string, asse
   });
   if (!asset) throw notFound("Asset");
 
-  const deleted = await prisma.$transaction(async (tx) => {
-    const { count } = await tx.asset.updateMany({
-      where: { id: asset.id, deletedAt: null },
-      data: { deletedAt: new Date() },
-    });
-    if (count === 0) return null;
-    const current = await tx.asset.findUniqueOrThrow({ where: { id: asset.id } });
-    const freed = current.sizeBytes + current.derivedSizeBytes;
-    await tx.project.update({
-      where: { id: project.id },
-      data: { sizeBytes: { decrement: freed } },
-    });
-    await tx.user.update({
-      where: { id: current.ownerId },
-      data: { storageUsedBytes: { decrement: freed } },
-    });
-    return current;
-  });
+  const deleted = await prisma.$transaction((tx) => markAssetDeleted(tx, asset.id));
   if (!deleted) throw notFound("Asset");
+  await deleteAssetFiles(deleted);
+}
 
+export async function markAssetDeleted(db: Db, assetId: string) {
+  const { count } = await db.asset.updateMany({
+    where: { id: assetId, deletedAt: null },
+    data: { deletedAt: new Date() },
+  });
+  if (count === 0) return null;
+  const current = await db.asset.findUniqueOrThrow({ where: { id: assetId } });
+  const freed = current.sizeBytes + current.derivedSizeBytes;
+  await db.project.update({
+    where: { id: current.projectId },
+    data: { sizeBytes: { decrement: freed } },
+  });
+  await db.user.update({
+    where: { id: current.ownerId },
+    data: { storageUsedBytes: { decrement: freed } },
+  });
+  return current;
+}
+
+export async function deleteAssetFiles(asset: Asset) {
   try {
     const ranges = await prisma.assetProxyRange.findMany({
-      where: { assetId: deleted.id },
+      where: { assetId: asset.id },
       select: { id: true },
     });
     await deleteObjects(
       assetFileKeys(
-        deleted,
+        asset,
         ranges.map((range) => range.id),
       ),
     );
   } catch (err) {
-    console.error(`Failed to delete files of asset ${deleted.id}:`, err);
+    console.error(`Failed to delete files of asset ${asset.id}:`, err);
   }
 }
 

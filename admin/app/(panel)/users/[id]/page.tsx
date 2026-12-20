@@ -87,7 +87,7 @@ async function UserCard({
             canRefund={can(admin, "billing.refund")}
           />
         )}
-        {tab === "storage" && <StorageTab user={user} />}
+        {tab === "storage" && <StorageTab user={user} linkProjects={can(admin, "projects.view")} />}
         {tab === "processing" && <ProcessingTab user={user} />}
         {tab === "notes" && <NotesTab userId={user.id} canWrite={can(admin, "users.notes")} />}
         {tab === "activity" && <ActivityTab userId={user.id} requestedPage={page} />}
