@@ -1,11 +1,11 @@
 import "server-only";
 import { prisma, type Db } from "@/server/db";
 import type { Prisma } from "@/server/generated/prisma/client";
-import { conflict, notFound } from "@/server/http/errors";
+import { ApiError, conflict, notFound } from "@/server/http/errors";
 import { markAssetDeleted } from "@/server/modules/assets";
 import { assetsProcessing } from "@/server/modules/processing";
 import { markProjectsDeleted } from "@/server/modules/projects/removal";
-import { presignGet } from "@/server/storage";
+import { headObject, presignGet, storageConfigured } from "@/server/storage";
 
 export const PROJECT_SORTS = ["changed", "opened", "size", "created"] as const;
 export type ProjectSortKey = (typeof PROJECT_SORTS)[number];
@@ -162,6 +162,14 @@ export async function getAdminProject(projectId: string) {
 
 export type AdminProject = NonNullable<Awaited<ReturnType<typeof getAdminProject>>>;
 
+// Without storage the database would change while the files stay in R2,
+// so deleting and downloading stop before touching anything.
+function requireStorage(message: string) {
+  if (!storageConfigured()) {
+    throw new ApiError(503, message, { code: "STORAGE_NOT_CONFIGURED" });
+  }
+}
+
 async function liveProject(db: Db, projectId: string) {
   const project = await db.project.findFirst({
     where: { id: projectId, deletedAt: null },
@@ -179,6 +187,7 @@ async function liveProject(db: Db, projectId: string) {
 }
 
 export async function deleteAdminProject(db: Db, projectId: string) {
+  requireStorage("File storage is not configured. Nothing was deleted.");
   const project = await liveProject(db, projectId);
   const deleted = await markProjectsDeleted(db, project.ownerId, { id: project.id });
   if (deleted.length === 0) throw notFound("Project");
@@ -205,6 +214,7 @@ async function liveAsset(db: Db, projectId: string, assetId: string) {
 }
 
 export async function deleteAdminAsset(db: Db, projectId: string, assetId: string) {
+  requireStorage("File storage is not configured. Nothing was deleted.");
   const { project, asset } = await liveAsset(db, projectId, assetId);
   const deleted = await markAssetDeleted(db, asset.id);
   if (!deleted) throw notFound("File");
@@ -219,6 +229,13 @@ export async function deleteAdminAsset(db: Db, projectId: string, assetId: strin
 
 export async function adminDownloadLink(projectId: string, assetId: string) {
   const { project, asset } = await liveAsset(prisma, projectId, assetId);
+  requireStorage("File storage is not configured");
+  if (!(await headObject(asset.sourceKey))) {
+    throw new ApiError(404, "The original is missing from storage", {
+      code: "FILE_MISSING",
+      key: asset.sourceKey,
+    });
+  }
   const url = await presignGet(asset.sourceKey, {
     downloadName: asset.originalName,
     expiresIn: DOWNLOAD_LINK_SECONDS,

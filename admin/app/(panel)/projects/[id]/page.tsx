@@ -5,9 +5,15 @@ import { notFound } from "next/navigation";
 import { Download } from "lucide-react";
 import { getAdminProject, type AdminProject } from "@/server/modules/admin-projects";
 import { formatBytes, formatDuration } from "@/shared/lib/format";
+import FormError from "@admin/components/auth/FormError";
 import ComponentCard from "@admin/components/common/ComponentCard";
 import PageBreadcrumb from "@admin/components/common/PageBreadCrumb";
 import { DeleteFileButton, DeleteProjectButton } from "@admin/components/projects/ProjectActions";
+import {
+  downloadProblemOf,
+  downloadProblemText,
+  type DownloadProblem,
+} from "@admin/components/projects/download-problems";
 import Badge from "@admin/components/ui/badge/Badge";
 import { UserCardSkeleton } from "@admin/components/ui/skeleton/PageSkeletons";
 import { Cell, Fields, Note, SimpleTable } from "@admin/components/users/CardParts";
@@ -40,7 +46,15 @@ function fileDetails(file: File) {
     .join(" · ");
 }
 
-async function Project({ id, admin }: { id: string; admin: Admin }) {
+async function Project({
+  id,
+  admin,
+  problem,
+}: {
+  id: string;
+  admin: Admin;
+  problem: { kind: DownloadProblem; fileId?: string } | null;
+}) {
   const project = await getAdminProject(id);
   if (!project) notFound();
   const name = project.name || "Untitled";
@@ -64,6 +78,14 @@ async function Project({ id, admin }: { id: string; admin: Admin }) {
         ]}
       />
       <div className="space-y-6">
+        {problem && (
+          <FormError
+            message={downloadProblemText(
+              problem.kind,
+              project.assets.find((file) => file.id === problem.fileId)?.originalName,
+            )}
+          />
+        )}
         <ComponentCard
           title={name}
           action={
@@ -158,12 +180,15 @@ async function Project({ id, admin }: { id: string; admin: Admin }) {
   );
 }
 
-export default async function ProjectPage({ params }: PageProps<"/projects/[id]">) {
+export default async function ProjectPage({ params, searchParams }: PageProps<"/projects/[id]">) {
   const admin = await requireAdmin("projects.view");
   const { id } = await params;
+  const query = await searchParams;
+  const kind = downloadProblemOf(query.download);
+  const fileId = typeof query.file === "string" ? query.file : undefined;
   return (
     <Suspense fallback={<UserCardSkeleton />}>
-      <Project id={id} admin={admin} />
+      <Project id={id} admin={admin} problem={kind && { kind, fileId }} />
     </Suspense>
   );
 }

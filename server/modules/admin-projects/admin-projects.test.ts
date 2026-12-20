@@ -1,7 +1,8 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prisma } from "@/server/db";
 import type { AssetStatus } from "@/server/generated/prisma/client";
 import { createProject } from "@/server/modules/projects";
+import { deleteObjects, presignPut } from "@/server/storage";
 import { createUser, resetDatabase } from "@/test/db";
 import {
   adminDownloadLink,
@@ -13,6 +14,30 @@ import {
   parseProjectQuery,
   projectQueryParams,
 } from ".";
+
+const storage = vi.hoisted(() => ({ configured: true }));
+
+vi.mock("@/server/env", async (importOriginal) => {
+  const { env } = await importOriginal<typeof import("@/server/env")>();
+  return {
+    env: new Proxy(env, {
+      get: (target, key) =>
+        key === "R2_BUCKET" && !storage.configured ? undefined : Reflect.get(target, key),
+    }),
+  };
+});
+
+const uploaded: string[] = [];
+
+async function upload(key: string) {
+  const response = await fetch(await presignPut(key, { contentType: "video/mp4" }), {
+    method: "PUT",
+    body: new Uint8Array([1, 2, 3]),
+    headers: { "Content-Type": "video/mp4" },
+  });
+  expect(response.status).toBe(200);
+  uploaded.push(key);
+}
 
 async function addFile(
   project: { id: string; ownerId: string },
@@ -63,6 +88,12 @@ async function addFile(
 }
 
 beforeEach(() => resetDatabase());
+
+afterEach(() => {
+  storage.configured = true;
+});
+
+afterAll(() => deleteObjects(uploaded));
 
 afterAll(() => prisma.$disconnect());
 
@@ -206,6 +237,7 @@ describe("adminDownloadLink", () => {
     const user = await createUser({ email: "ann@example.com" });
     const project = await createProject(user.id, "Promo");
     const file = await addFile(project, { name: "Final cut.mp4" });
+    await upload(file.sourceKey);
 
     const link = await adminDownloadLink(project.id, file.id);
 
@@ -226,5 +258,41 @@ describe("adminDownloadLink", () => {
     const file = await addFile(project, { status: "UPLOADING" });
 
     await expect(adminDownloadLink(project.id, file.id)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("says when the original is missing from storage", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Promo");
+    const file = await addFile(project);
+
+    await expect(adminDownloadLink(project.id, file.id)).rejects.toMatchObject({
+      status: 404,
+      details: { code: "FILE_MISSING" },
+    });
+  });
+});
+
+describe("without file storage", () => {
+  it("neither deletes nor gives download links, and leaves the database alone", async () => {
+    const user = await createUser();
+    const project = await createProject(user.id, "Promo");
+    const file = await addFile(project, { size: 3000n });
+    storage.configured = false;
+
+    const refused = { status: 503, details: { code: "STORAGE_NOT_CONFIGURED" } };
+    await expect(deleteAdminAsset(prisma, project.id, file.id)).rejects.toMatchObject(refused);
+    await expect(deleteAdminProject(prisma, project.id)).rejects.toMatchObject(refused);
+    await expect(adminDownloadLink(project.id, file.id)).rejects.toMatchObject(refused);
+
+    expect(await prisma.asset.findUniqueOrThrow({ where: { id: file.id } })).toMatchObject({
+      deletedAt: null,
+    });
+    expect(await prisma.project.findUniqueOrThrow({ where: { id: project.id } })).toMatchObject({
+      deletedAt: null,
+      sizeBytes: 3000n,
+    });
+    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).storageUsedBytes).toBe(
+      3000n,
+    );
   });
 });
