@@ -72,8 +72,8 @@ function Subscription({ user, billing }: { user: UserCard; billing: UserBilling 
     items.push(["Payment overdue since", formatDateTime(subscription.pastDueSince)]);
   }
   if (subscription.endedAt) items.push(["Ended", formatDateTime(subscription.endedAt)]);
-  if (subscription.filesDeleteAt) {
-    items.push(["Files deleted on", formatDate(subscription.filesDeleteAt)]);
+  if (user.filesDeletion) {
+    items.push(["Files deleted on", formatDate(user.filesDeletion.at)]);
   }
   items.push(["Whop membership", <code key="mem">{subscription.providerSubscriptionId}</code>]);
   return <Fields items={items} />;

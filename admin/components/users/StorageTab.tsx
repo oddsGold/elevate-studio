@@ -3,7 +3,17 @@ import type { UserCard } from "@/server/modules/admin-users/card";
 import { formatBytes } from "@/shared/lib/format";
 import ComponentCard from "@admin/components/common/ComponentCard";
 import { Cell, Fields, SimpleTable } from "@admin/components/users/CardParts";
-import { formatDate, formatShare } from "@admin/components/users/format";
+import { formatDate, formatDateTime, formatShare } from "@admin/components/users/format";
+
+const DELETION_CAUSES = {
+  SUBSCRIPTION: "the subscription ended",
+  FREE_ACCESS: "free access ended",
+} as const;
+
+const DELETION_REASONS = {
+  ACCESS_ENDED: "Subscription or free access ended",
+  OVER_QUOTA: "Over the storage quota",
+} as const;
 
 export default function StorageTab({
   user,
@@ -31,9 +41,34 @@ export default function StorageTab({
               "Quota",
               quota === null ? (user.unlimited ? "No limit" : "No plan") : formatBytes(quota),
             ],
-            ["Files deleted on", formatDate(user.subscription?.filesDeleteAt)],
+            [
+              "Files deleted on",
+              user.filesDeletion
+                ? `${formatDate(user.filesDeletion.at)} · ${DELETION_CAUSES[user.filesDeletion.cause]}`
+                : "—",
+            ],
           ]}
         />
+      </ComponentCard>
+      <ComponentCard
+        title="Automatic deletions"
+        desc="Projects the platform deleted on its own, newest first."
+      >
+        <SimpleTable columns={["When", "Why", "Projects", "Freed"]} empty="Nothing was deleted.">
+          {user.storageDeletions.map((deletion) => (
+            <tr key={deletion.id}>
+              <Cell muted>{formatDateTime(deletion.createdAt)}</Cell>
+              <Cell>{DELETION_REASONS[deletion.reason]}</Cell>
+              <Cell>
+                {deletion.projects}
+                <span className="block text-gray-500 dark:text-gray-400">
+                  {deletion.projectNames.join(", ")}
+                </span>
+              </Cell>
+              <Cell muted>{formatBytes(Number(deletion.bytes))}</Cell>
+            </tr>
+          ))}
+        </SimpleTable>
       </ComponentCard>
       <ComponentCard
         title="Projects"

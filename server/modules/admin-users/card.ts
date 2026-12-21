@@ -8,6 +8,7 @@ import { currentCard, listBillingPayments } from "@/server/modules/billing/manag
 import { PLAN_CHANGE } from "@/server/modules/billing/sync";
 import { otherClaims } from "@/server/modules/billing/trial-claims";
 import { grantStateOf } from "@/server/modules/grants";
+import { filesDeletionOf } from "@/server/modules/retention/rules";
 import { userProcessingCost } from "@/server/modules/stats/processing";
 import { findUserRow } from ".";
 
@@ -16,6 +17,7 @@ export const CARD_WEEKS = 8;
 export const CARD_ENTRIES = 30;
 export const CARD_RESETS = 20;
 export const CARD_GRANTS = 10;
+export const CARD_STORAGE_DELETIONS = 10;
 export const CARD_PROJECTS = 100;
 export const CARD_JOBS = 50;
 export const FAILED_JOBS_DAYS = 30;
@@ -234,49 +236,67 @@ export async function getUserCard(id: string, options: CardOptions = {}) {
   const row = await findUserRow(id, { now, billingEnabled });
   if (!row) return null;
 
-  const [user, sessions, grants, trial, usageData, projectData, jobs] = await Promise.all([
-    prisma.user.findUniqueOrThrow({
-      where: { id },
-      select: {
-        lastSignInAt: true,
-        twoFactorEnabled: true,
-        blockedAt: true,
-        blockedUntil: true,
-        blockReason: true,
-        blockedById: true,
-        adminRole: { select: { name: true } },
-        accounts: { select: { providerId: true }, orderBy: { createdAt: "asc" } },
-        subscription: true,
-      },
-    }),
-    prisma.session.findMany({
-      where: { userId: id, expiresAt: { gt: now } },
-      orderBy: { updatedAt: "desc" },
-      select: {
-        id: true,
-        createdAt: true,
-        updatedAt: true,
-        expiresAt: true,
-        ipAddress: true,
-        userAgent: true,
-        city: true,
-        country: true,
-      },
-    }),
-    prisma.accessGrant.findMany({
-      where: { email: row.email.toLowerCase() },
-      orderBy: { startsAt: "desc" },
-      take: CARD_GRANTS,
-      include: {
-        createdBy: { select: { email: true } },
-        revokedBy: { select: { email: true } },
-      },
-    }),
-    linkedAccounts(id),
-    usage(id, now),
-    projects(id),
-    processing(id, now),
-  ]);
+  const [user, sessions, grants, grantEnds, storageDeletions, trial, usageData, projectData, jobs] =
+    await Promise.all([
+      prisma.user.findUniqueOrThrow({
+        where: { id },
+        select: {
+          lastSignInAt: true,
+          twoFactorEnabled: true,
+          blockedAt: true,
+          blockedUntil: true,
+          blockReason: true,
+          blockedById: true,
+          adminRole: { select: { name: true } },
+          accounts: { select: { providerId: true }, orderBy: { createdAt: "asc" } },
+          subscription: true,
+        },
+      }),
+      prisma.session.findMany({
+        where: { userId: id, expiresAt: { gt: now } },
+        orderBy: { updatedAt: "desc" },
+        select: {
+          id: true,
+          createdAt: true,
+          updatedAt: true,
+          expiresAt: true,
+          ipAddress: true,
+          userAgent: true,
+          city: true,
+          country: true,
+        },
+      }),
+      prisma.accessGrant.findMany({
+        where: { email: row.email.toLowerCase() },
+        orderBy: { startsAt: "desc" },
+        take: CARD_GRANTS,
+        include: {
+          createdBy: { select: { email: true } },
+          revokedBy: { select: { email: true } },
+        },
+      }),
+      prisma.accessGrant.findMany({
+        where: { email: row.email.toLowerCase() },
+        select: { revokedAt: true, endsAt: true },
+      }),
+      prisma.storageDeletion.findMany({
+        where: { userId: id },
+        orderBy: { createdAt: "desc" },
+        take: CARD_STORAGE_DELETIONS,
+        select: {
+          id: true,
+          reason: true,
+          projects: true,
+          bytes: true,
+          projectNames: true,
+          createdAt: true,
+        },
+      }),
+      linkedAccounts(id),
+      usage(id, now),
+      projects(id),
+      processing(id, now),
+    ]);
 
   const blockedBy =
     row.blocked && user.blockedById
@@ -307,6 +327,16 @@ export async function getUserCard(id: string, options: CardOptions = {}) {
       : null,
     sessions,
     subscription: user.subscription,
+    filesDeletion: billingEnabled
+      ? filesDeletionOf(
+          {
+            subscription: user.subscription,
+            grants: row.emailVerified ? grantEnds : [],
+          },
+          now,
+        )
+      : null,
+    storageDeletions,
     grants: grants.map((grant) => ({
       id: grant.id,
       planId: grant.planId,

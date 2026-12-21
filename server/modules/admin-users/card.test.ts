@@ -264,6 +264,34 @@ describe("getUserCard", () => {
       ["MAX", "ACTIVE", true],
       ["PLUS", "REVOKED", false],
     ]);
+    expect(card?.filesDeletion).toBeNull();
+  });
+
+  it("shows when the files go and what was deleted automatically", async () => {
+    const user = await createUser({ email: "ended@example.com" });
+    await prisma.accessGrant.create({
+      data: { email: user.email, planId: "PRO", startsAt: daysAgo(30), revokedAt: daysAgo(2) },
+    });
+    await prisma.storageDeletion.create({
+      data: {
+        userId: user.id,
+        reason: "ACCESS_ENDED",
+        projects: 2,
+        bytes: 5_000_000n,
+        projectNames: ["Trip", "Untitled"],
+        createdAt: daysAgo(40),
+      },
+    });
+
+    const card = await getUserCard(user.id, options);
+
+    expect(card?.filesDeletion).toEqual({ at: daysAgo(-5), cause: "FREE_ACCESS" });
+    expect(card?.storageDeletions).toEqual([
+      expect.objectContaining({ reason: "ACCESS_ENDED", projects: 2, bytes: 5_000_000n }),
+    ]);
+    expect((await getUserCard(user.id, { ...options, billingEnabled: false }))?.filesDeletion).toBe(
+      null,
+    );
   });
 });
 

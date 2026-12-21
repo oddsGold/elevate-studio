@@ -50,6 +50,8 @@ model User {
   grantsRevoked       AccessGrant[]     @relation("AccessGrantRevoker")
   activityDays        UserActivityDay[]
   adminNotes          AdminUserNote[]
+  emailLogs           EmailLog[]
+  storageDeletions    StorageDeletion[]
 
   @@unique([email])
   @@index([adminRoleId])
@@ -660,6 +662,37 @@ model StoragePurge {
 
   @@index([runAfter])
   @@map("storage_purge")
+}
+
+model EmailLog {
+  id     String   @id @default(cuid())
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type   String
+  refId  String
+  sentAt DateTime @default(now())
+
+  @@unique([userId, type, refId])
+  @@map("email_log")
+}
+
+enum StorageDeletionReason {
+  ACCESS_ENDED
+  OVER_QUOTA
+}
+
+model StorageDeletion {
+  id           String                @id @default(cuid())
+  userId       String
+  user         User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  reason       StorageDeletionReason
+  projects     Int
+  bytes        BigInt
+  projectNames String[]
+  createdAt    DateTime              @default(now())
+
+  @@index([userId, createdAt])
+  @@map("storage_deletion")
 }
 
 enum SystemSwitchKey {

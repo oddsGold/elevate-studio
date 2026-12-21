@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import type { Subscription } from "@/server/generated/prisma/client";
 import { billingAvailable, getBillingAccount } from "@/server/modules/billing/account";
+import { userFilesDeletion } from "@/server/modules/retention";
 import {
   currentCard,
   listBillingPayments,
@@ -189,10 +190,12 @@ function SubscriptionStatus({
   subscription,
   card,
   retryable,
+  filesDeleteAt,
 }: {
   subscription: Subscription;
   card: BillingCard | null;
   retryable: boolean;
+  filesDeleteAt: Date | null;
 }) {
   const plan = planOf(subscription);
   const ended = subscription.status === "CANCELED" || subscription.status === "EXPIRED";
@@ -246,11 +249,11 @@ function SubscriptionStatus({
         <p className="text-muted text-sm">
           Your subscription ended
           {subscription.endedAt && <> on {at(subscription.endedAt)}</>}.
-          {subscription.filesDeleteAt && (
+          {filesDeleteAt && (
             <>
               {" "}
-              Your files are deleted on {at(subscription.filesDeleteAt)}. Subscribe again before
-              then to keep them.
+              Your files are deleted on {at(filesDeleteAt)}. Subscribe again before then to keep
+              them.
             </>
           )}
         </p>
@@ -289,12 +292,17 @@ function SubscriptionStatus({
 
 export default async function BillingPage({ searchParams }: PageProps<"/billing">) {
   const viewer = await requireUser();
-  const [{ grant }, account, { checkout, status, card: cardResult, change, payment }] =
-    await Promise.all([
-      billingOwnerOf(viewer.userId),
-      getBillingAccount(viewer.userId),
-      searchParams,
-    ]);
+  const [
+    { grant },
+    account,
+    filesDeletion,
+    { checkout, status, card: cardResult, change, payment },
+  ] = await Promise.all([
+    billingOwnerOf(viewer.userId),
+    getBillingAccount(viewer.userId),
+    userFilesDeletion(viewer.userId),
+    searchParams,
+  ]);
   const whop = billingAvailable();
   const [card, payments] = await Promise.all([
     whop && account.subscribed
@@ -362,7 +370,12 @@ export default async function BillingPage({ searchParams }: PageProps<"/billing"
       )}
 
       {account.subscription && !(checkout === "done" && !account.subscribed) ? (
-        <SubscriptionStatus subscription={account.subscription} card={card} retryable={retryable} />
+        <SubscriptionStatus
+          subscription={account.subscription}
+          card={card}
+          retryable={retryable}
+          filesDeleteAt={filesDeletion?.at ?? null}
+        />
       ) : checkout === "done" && (status === "failed" || status === "canceled") ? (
         <section className="flex flex-col gap-3">
           <p role="alert" className="text-danger-text">
@@ -388,7 +401,14 @@ export default async function BillingPage({ searchParams }: PageProps<"/billing"
       ) : (
         !grant && (
           <section className="flex flex-col gap-3">
-            <p>You don&apos;t have a subscription yet.</p>
+            {filesDeletion ? (
+              <p>
+                Your free access ended. Your files are deleted on {at(filesDeletion.at)}. Subscribe
+                before then to keep them.
+              </p>
+            ) : (
+              <p>You don&apos;t have a subscription yet.</p>
+            )}
             <Link href="/pricing" className={LINK}>
               See plans
             </Link>
