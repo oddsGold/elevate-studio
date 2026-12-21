@@ -21,6 +21,7 @@ import {
 } from "@admin/app/actions/account";
 
 export type AccountPermissions = {
+  ownerOnly: boolean;
   verifyEmail: boolean;
   changeEmail: boolean;
   passwordReset: boolean;
@@ -123,7 +124,7 @@ export default function AccountActions({
       const address = newEmail.trim().toLowerCase();
       closeForms();
       done(
-        `The email was changed to ${address}. A confirmation link went to the new address and a notice to the old one.${moved}`,
+        `The email was changed to ${address} and the user was signed out of ${devicesText(result.data.sessions)}. A confirmation link went to the new address and a notice to the old one.${moved}`,
       );
     });
   };
@@ -260,6 +261,11 @@ export default function AccountActions({
           </Button>
         )}
       </div>
+      {can.ownerOnly && (
+        <p className="text-sm text-gray-500 dark:text-gray-400">
+          Only an owner can change the email, password or sessions of an admin.
+        </p>
+      )}
       <FormError message={error} />
       {notice && (
         <p className="border-success-500 bg-success-50 text-success-600 dark:border-success-500/30 dark:bg-success-500/15 dark:text-success-500 rounded-lg border px-4 py-3 text-sm">
@@ -287,8 +293,8 @@ export default function AccountActions({
         >
           <h4 className="text-xl font-semibold text-gray-800 dark:text-white/90">Change email</h4>
           <p className="mt-2 text-sm text-gray-500 dark:text-gray-400">
-            The user signs in with the new address from now on. It stays unverified until they open
-            the link we send there; the old address gets a notice.
+            The user is signed out everywhere and signs in with the new address from now on. It
+            stays unverified until they open the link we send there; the old address gets a notice.
           </p>
           <div className="mt-6 space-y-5">
             <InputField id="account-current-email" label="Current email" value={email} disabled />

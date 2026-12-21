@@ -1,6 +1,7 @@
 "use server";
 
 import { ApiError, badRequest, notFound } from "@/server/http/errors";
+import type { Db } from "@/server/modules/admin-audit";
 import {
   blockUser,
   changeEmail,
@@ -20,6 +21,7 @@ import {
 import { formatBytes } from "@/shared/lib/format";
 import { runAdminAction } from "@admin/server/actions";
 import { adminEnv } from "@admin/server/env";
+import type { Admin } from "@admin/server/session";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DELETE_TIMEOUT_MS = 120_000;
@@ -44,6 +46,14 @@ function blockEnd(value: string | null | undefined, now: Date) {
   return until;
 }
 
+async function assertMayManage(db: Db, admin: Admin, userId: string) {
+  if (admin.owner) return;
+  const user = await db.user.findUnique({ where: { id: userId }, select: { role: true } });
+  if (user?.role === "ADMIN") {
+    throw new ApiError(403, "Only an owner can do this to an admin", { code: "ADMIN_TARGET" });
+  }
+}
+
 function sessionsText(count: number) {
   return count === 1 ? "1 device" : `${count} devices`;
 }
@@ -51,7 +61,8 @@ function sessionsText(count: number) {
 export async function verifyEmailAction(userId: string, reason: string) {
   return runAdminAction(
     { access: "account.verifyEmail", action: "account.verifyEmail", reason },
-    async ({ db }) => {
+    async ({ admin, db }) => {
+      await assertMayManage(db, admin, userId);
       const user = await markEmailVerified(db, userId);
       return { data: null, target: targetOf(user) };
     },
@@ -61,7 +72,8 @@ export async function verifyEmailAction(userId: string, reason: string) {
 export async function changeEmailAction(userId: string, email: string, reason: string) {
   return runAdminAction(
     { access: "account.changeEmail", action: "account.changeEmail", reason },
-    async ({ db }) => {
+    async ({ admin, db }) => {
+      await assertMayManage(db, admin, userId);
       const confirmBase = platformUrl("/api/account/confirm-email");
       const result = await changeEmail(db, { userId, email });
       const url = new URL(confirmBase);
@@ -69,10 +81,11 @@ export async function changeEmailAction(userId: string, email: string, reason: s
       await sendEmailChangeConfirmation(result.email, url.toString());
       await sendEmailChangedNotice(result.previousEmail, result.email);
       return {
-        data: { accessMoved: result.accessMoved },
+        data: { accessMoved: result.accessMoved, sessions: result.sessions },
         target: { type: "user" as const, id: userId, label: result.email },
         details: {
           email: { from: result.previousEmail, to: result.email },
+          signedOut: sessionsText(result.sessions),
           ...(result.accessMoved && { grants: "Moved to the new email" }),
         },
       };
@@ -83,7 +96,8 @@ export async function changeEmailAction(userId: string, email: string, reason: s
 export async function sendPasswordResetAction(userId: string, reason: string) {
   return runAdminAction(
     { access: "account.passwordReset", action: "account.passwordReset", reason },
-    async ({ db }) => {
+    async ({ admin, db }) => {
+      await assertMayManage(db, admin, userId);
       const callback = encodeURIComponent("/reset-password");
       const base = platformUrl("/api/auth/reset-password/");
       const { user, token } = await createPasswordReset(db, userId);
@@ -96,7 +110,8 @@ export async function sendPasswordResetAction(userId: string, reason: string) {
 export async function signOutEverywhereAction(userId: string, reason: string) {
   return runAdminAction(
     { access: "account.signOut", action: "account.signOut", reason },
-    async ({ db }) => {
+    async ({ admin, db }) => {
+      await assertMayManage(db, admin, userId);
       const { user, sessions } = await signOutEverywhere(db, userId);
       return {
         data: { sessions },
