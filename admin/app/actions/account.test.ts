@@ -77,6 +77,21 @@ function addSession(userId: string) {
   });
 }
 
+function addAdminSession(userId: string) {
+  return prisma.adminSession.create({
+    data: {
+      id: crypto.randomUUID(),
+      token: crypto.randomUUID(),
+      userId,
+      expiresAt: new Date(Date.now() + DAY_MS),
+    },
+  });
+}
+
+function makeAdmin(userId: string) {
+  return prisma.user.update({ where: { id: userId }, data: { role: "ADMIN" } });
+}
+
 function dayFromNow(days: number) {
   return new Date(Date.now() + days * DAY_MS).toISOString().slice(0, 10);
 }
@@ -164,7 +179,7 @@ describe("account actions", () => {
 
     expect(await changeEmailAction(user.id, "new@example.com", "Typo at sign-up")).toEqual({
       ok: true,
-      data: { accessMoved: false },
+      data: { accessMoved: false, sessions: 0 },
     });
 
     expect(sendEmail.mock.calls.map(([email]) => email.to)).toEqual([
@@ -178,8 +193,78 @@ describe("account actions", () => {
       expect.objectContaining({
         action: "account.changeEmail",
         targetLabel: "new@example.com",
-        details: { email: { from: "old@example.com", to: "new@example.com" } },
+        details: {
+          email: { from: "old@example.com", to: "new@example.com" },
+          signedOut: "0 devices",
+        },
       }),
+    ]);
+  });
+
+  it("signs the user out everywhere and drops reset links when the email changes", async () => {
+    const user = await createUser({ email: "old@example.com" });
+    const other = await createUser({ email: "other@example.com" });
+    await addSession(user.id);
+    await addSession(user.id);
+    await addAdminSession(user.id);
+    await addSession(other.id);
+    expect(await sendPasswordResetAction(user.id, "Forgot password")).toMatchObject({ ok: true });
+    expect(await sendPasswordResetAction(other.id, "Forgot password")).toMatchObject({ ok: true });
+
+    expect(await changeEmailAction(user.id, "new@example.com", "Lost the old inbox")).toEqual({
+      ok: true,
+      data: { accessMoved: false, sessions: 3 },
+    });
+
+    expect(await prisma.session.findMany({ select: { userId: true } })).toEqual([
+      { userId: other.id },
+    ]);
+    expect(await prisma.adminSession.count()).toBe(0);
+    const links = await prisma.verification.findMany({ select: { identifier: true, value: true } });
+    expect(links).toEqual(
+      expect.arrayContaining([
+        { identifier: expect.stringMatching(/^reset-password:/), value: other.id },
+        { identifier: expect.stringMatching(/^admin-email-confirm:/), value: user.id },
+      ]),
+    );
+    expect(links).toHaveLength(2);
+    expect((await entries()).at(-1)?.details).toMatchObject({ signedOut: "3 devices" });
+  });
+
+  it("leaves the email, password and sessions of admins to owners", async () => {
+    const other = await makeAdmin((await createUser({ email: "boss@example.com" })).id);
+    await prisma.user.update({ where: { id: other.id }, data: { emailVerified: false } });
+    await addSession(other.id);
+    await addAdminSession(other.id);
+    const refused = { ok: false, error: "Only an owner can do this to an admin" };
+
+    expect(await verifyEmailAction(other.id, "Checked")).toEqual(refused);
+    expect(await changeEmailAction(other.id, "mine@example.com", "Takeover")).toEqual(refused);
+    expect(await sendPasswordResetAction(other.id, "Takeover")).toEqual(refused);
+    expect(await signOutEverywhereAction(other.id, "Takeover")).toEqual(refused);
+
+    expect(await prisma.user.findUniqueOrThrow({ where: { id: other.id } })).toMatchObject({
+      email: "boss@example.com",
+      emailVerified: false,
+    });
+    expect(await prisma.session.count()).toBe(1);
+    expect(await prisma.adminSession.count()).toBe(1);
+    expect(await prisma.verification.count()).toBe(0);
+    expect(await entries()).toEqual([]);
+    expect(sendEmail).not.toHaveBeenCalled();
+
+    state.admin = admin(state.admin!.id, { owner: true, roleName: "Owner" });
+    expect(await signOutEverywhereAction(other.id, "Lost laptop")).toEqual({
+      ok: true,
+      data: { sessions: 1 },
+    });
+    expect(await changeEmailAction(other.id, "boss@new.example.com", "New domain")).toEqual({
+      ok: true,
+      data: { accessMoved: false, sessions: 1 },
+    });
+    expect((await entries()).map((entry) => entry.action)).toEqual([
+      "account.signOut",
+      "account.changeEmail",
     ]);
   });
 

@@ -18,6 +18,13 @@ import { can, requireAdmin, type Admin } from "@admin/server/session";
 
 export const metadata: Metadata = { title: "User" };
 
+const OWNER_ONLY_ON_ADMINS = [
+  "account.verifyEmail",
+  "account.changeEmail",
+  "account.passwordReset",
+  "account.signOut",
+] as const;
+
 async function UserCard({
   id,
   tab,
@@ -31,6 +38,7 @@ async function UserCard({
 }) {
   const user = await getUserCard(id);
   if (!user) notFound();
+  const manages = !user.admin || admin.owner;
   const billing =
     tab === "overview" || tab === "payments"
       ? await getUserBilling(user)
@@ -58,10 +66,11 @@ async function UserCard({
             billing={billing}
             canManageAccess={can(admin, "access.manage")}
             account={{
-              verifyEmail: can(admin, "account.verifyEmail"),
-              changeEmail: can(admin, "account.changeEmail"),
-              passwordReset: can(admin, "account.passwordReset"),
-              signOut: can(admin, "account.signOut"),
+              ownerOnly: !manages && OWNER_ONLY_ON_ADMINS.some((access) => can(admin, access)),
+              verifyEmail: can(admin, "account.verifyEmail") && manages,
+              changeEmail: can(admin, "account.changeEmail") && manages,
+              passwordReset: can(admin, "account.passwordReset") && manages,
+              signOut: can(admin, "account.signOut") && manages,
               block: can(admin, "account.block"),
               delete: can(admin, "account.delete"),
             }}

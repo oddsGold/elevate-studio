@@ -14,6 +14,7 @@ export const EMAIL_CONFIRM_TTL_MS = DAY_MS;
 export const BLOCKED_MESSAGE = "This account is blocked. Contact support.";
 
 const EMAIL_CONFIRM_PREFIX = "admin-email-confirm:";
+const PASSWORD_RESET_PREFIX = "reset-password:";
 const PAID_STATUSES = ["TRIALING", "ACTIVE", "PAST_DUE"] as const;
 
 const emailSchema = z.email().toLowerCase();
@@ -77,7 +78,7 @@ export async function createPasswordReset(db: Db, userId: string, now = new Date
   await db.verification.create({
     data: {
       id: token(),
-      identifier: `reset-password:${value}`,
+      identifier: `${PASSWORD_RESET_PREFIX}${value}`,
       value: user.id,
       expiresAt: new Date(now.getTime() + PASSWORD_RESET_TTL_MS),
     },
@@ -104,8 +105,16 @@ export async function changeEmail(
     await tx.user.update({ where: { id: userId }, data: { email: next, emailVerified: false } });
     const { activeMoved } = await moveGrants(tx, { from: user.email, to: next }, now);
     await tx.verification.deleteMany({
-      where: { value: userId, identifier: { startsWith: EMAIL_CONFIRM_PREFIX } },
+      where: {
+        value: userId,
+        OR: [
+          { identifier: { startsWith: EMAIL_CONFIRM_PREFIX } },
+          { identifier: { startsWith: PASSWORD_RESET_PREFIX } },
+        ],
+      },
     });
+    const platform = await tx.session.deleteMany({ where: { userId } });
+    const admin = await tx.adminSession.deleteMany({ where: { userId } });
     const value = token();
     await tx.verification.create({
       data: {
@@ -115,7 +124,13 @@ export async function changeEmail(
         expiresAt: new Date(now.getTime() + EMAIL_CONFIRM_TTL_MS),
       },
     });
-    return { previousEmail: user.email, email: next, accessMoved: activeMoved, token: value };
+    return {
+      previousEmail: user.email,
+      email: next,
+      accessMoved: activeMoved,
+      sessions: platform.count + admin.count,
+      token: value,
+    };
   });
 }
 
