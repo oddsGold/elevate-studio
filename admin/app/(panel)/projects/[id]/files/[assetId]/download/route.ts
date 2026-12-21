@@ -27,7 +27,6 @@ function problemOf(err: unknown, where: string): DownloadProblem | null {
     console.error(`Download of ${where}: file storage is not configured`);
     return "storage";
   }
-  // Deleted meanwhile or still uploading: the project page shows the current state.
   if (err instanceof ApiError && (err.status === 404 || err.status === 409)) return null;
   console.error(`Download of ${where} failed:`, err);
   return "failed";

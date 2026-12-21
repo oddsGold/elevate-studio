@@ -101,12 +101,14 @@ describe("blocking", () => {
     await blockUser(prisma, { userId: user.id, until: null, reason: "Abuse", byUserId: null });
     expect((await post("/sign-in/magic-link", { email: user.email })).status).toBe(200);
     const { identifier } = await prisma.verification.findFirstOrThrow({
+      where: { identifier: { startsWith: "magic-link:" } },
       orderBy: { createdAt: "desc" },
     });
+    const token = identifier.slice("magic-link:".length);
 
     const response = await auth.handler(
       new Request(
-        `${env.BETTER_AUTH_URL}/api/auth/magic-link/verify?token=${identifier}&callbackURL=%2F`,
+        `${env.BETTER_AUTH_URL}/api/auth/magic-link/verify?token=${token}&callbackURL=%2F`,
       ),
     );
 
