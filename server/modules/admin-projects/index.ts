@@ -162,8 +162,6 @@ export async function getAdminProject(projectId: string) {
 
 export type AdminProject = NonNullable<Awaited<ReturnType<typeof getAdminProject>>>;
 
-// Without storage the database would change while the files stay in R2,
-// so deleting and downloading stop before touching anything.
 function requireStorage(message: string) {
   if (!storageConfigured()) {
     throw new ApiError(503, message, { code: "STORAGE_NOT_CONFIGURED" });

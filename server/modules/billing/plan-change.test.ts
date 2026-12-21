@@ -32,8 +32,6 @@ vi.mock("@/server/env", async (importOriginal) => {
 });
 
 const DAY = 24 * 60 * 60 * 1000;
-// Relative to the real clock: the plan-change guards compare pendingFrom with
-// new Date(), so a fixed period would expire and break the tests.
 const START = new Date(Date.now() - 5 * DAY);
 const PERIOD_END = new Date(START.getTime() + 30 * DAY);
 const NOW = new Date(START.getTime() + 5 * DAY);
