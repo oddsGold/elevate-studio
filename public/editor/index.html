@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <style data-derived-from="src/renderer/index.html">/* GENERATED at web build time from src/renderer/index.html's inline <style>
+   by scripts/derive-web-global-css.ts (P6 §5.3.4). Do NOT edit here — edit
+   the desktop stylesheet; the two documented web rescopes (opaque body, no
+   #root mask) are re-applied mechanically. */
+
+:root {
+  color-scheme: dark;
+  /* UI3 dark fallback for the pre-React frame.
+     The token installer supplies the semantic roles before rendering. */
+  --bg-0: var(--bg-editor-shell-default);
+  --bg-1: var(--bg-toolbar-hover);
+  --bg-2: var(--bg-editor-shell-default);
+  --bg-3: var(--bg-default-default);
+  --bg-hover: var(--bg-default-hover);
+  --bg-active: var(--bg-selected-default);
+  --fg-0: var(--text-default-default);
+  --fg-1: var(--text-default-secondary);
+  --fg-2: var(--text-default-tertiary);
+  --fg-disabled: var(--text-disabled-default);
+  --accent: var(--bg-selected-strong);
+  --accent-hover: var(--bg-brand-hover);
+  --accent-active: var(--bg-brand-pressed);
+  --accent-fg: var(--text-brand-onbrand);
+  /* Selection and reveal use the fixed UI3 blue. */
+  --accent-reveal: var(--bg-selected-strong);
+  /* Clip bodies (Q1: near-black fill, hue only as identity) + the four
+     type-identity hues, retuned to sit on the near-black palette. */
+  --accent-video: #2f3d44;
+  --accent-audio: #3a3e2c;
+  --accent-text: #9a7ad0;
+  --accent-caption: #bf9445;
+  --accent-red: #d05a5a;
+  /* Semantic chroma (Q2) — the only hue v3 keeps, desaturated to read on
+     near-black without glowing. */
+  --danger: #d05a5a;
+  --success: #6fa96f;
+  --warning: #c99a4a;
+  --status-live: #6fa96f;
+  --status-partial: #c99a4a;
+  --status-stub: #7a7a74;
+  --overlay-scrim: rgba(0,0,0,0.55);
+  --shadow-modal: 0 18px 48px rgba(0,0,0,0.55);
+  --border-1: var(--border-editor-divider-default);
+  --border-strong: var(--border-editor-divider-strong);
+  /* v3 surface additions (redesign-v3/report-integration.md §1.3).
+     --surface-well = the recessed interior (preview stage, timeline lane
+     area, empty states); --hairline = the in-well row separator. Minted
+     here + in every base ThemeTokens palette. */
+  --surface-well: var(--bg-editor-shell-default);
+  --hairline: var(--border-editor-hairline-default);
+  --lane-hatch-stripe: var(--bg-editor-lane-a);
+  /* Legacy aliases (TOKEN_ALIASES in tokens.ts) — same values as their
+     canonical token. NOTE --text-secondary now mirrors --fg-1, not
+     --fg-2: v3's secondary text is #a2a29a. Genuinely tertiary text uses
+     --text-tertiary / --fg-2. */
+  --bg-primary: var(--bg-0);
+  --bg-secondary: var(--bg-1);
+  --bg-tertiary: var(--bg-3);
+  --text-primary: var(--fg-0);
+  --text-secondary: var(--fg-1);
+  --text-tertiary: var(--fg-2);
+  --border: var(--border-1);
+
+  /* Legacy clip-lane roles, pending the timeline UI3 pass. */
+  --clip-fg: var(--text-default-default);
+  --clip-video-strip: #1b262b;
+  --clip-video-accent: #a8c4cc;
+  --clip-audio-strip: #282b1d;
+  --clip-audio-accent: #c0c79a;
+  --clip-seq-body: #42322c;
+  --clip-seq-strip: #2c211d;
+  --clip-seq-accent: #d9b3a4;
+
+  /* Legacy consumer roles and UI3 extension surfaces. */
+  --bg-titlebar: var(--bg-editor-rail-default);
+  --surface-well-2: var(--bg-editor-shell-default);
+  --seg-bg: var(--text-default-default);
+  --seg-fg: var(--bg-editor-shell-default);
+  /* Accent-derived legacy roles follow the fixed UI3 blue. */
+  --badge-user-bg: var(--accent);
+  --badge-user-fg: var(--accent-fg);
+  --chat-user-bg: var(--fg-0);
+  --chat-user-fg: var(--accent-fg);
+  --pip-bg: var(--accent);
+  --pip-border: var(--accent);
+  --knob-bg: var(--accent);
+  --knob-slider-bg: var(--accent-fg);
+  --knob-shadow: none;
+  --knob-size: 20px;
+  --meter-grad: linear-gradient(180deg, #e4e4dd, rgba(228,228,221,0.35));
+  --clip-video-grad: linear-gradient(180deg, #4a4a52 0%, #303036 100%);
+  --clip-caption-grad: linear-gradient(180deg, #33333a 0%, #232327 100%);
+  --clip-caption-fg: var(--text-default-default);
+  --clip-text-shadow: none;
+  --clip-resting-outline: rgba(0,0,0,0.72);
+  --waveform-ink: var(--bg-editor-shell-default);
+  /* Legacy clip badge and dormant decorative band. */
+  --clip-badge-fg: var(--accent);
+  --clip-strip-bg: none;
+  --clip-strip-h: 0;
+  /* UI3 radius roles. */
+  --r-panel: 13px;
+  --r-button: 5px;
+  --r-chip: 5px;
+  --r-chip-sm: 2px;
+  --r-pill: 9999px;
+  --r-clip: 5px;
+  --r-knob: 9999px;
+  --r-bubble-user: 13px 13px 2px 13px;
+  --r-bubble-agent: 13px 13px 13px 2px;
+  --r-scrollbar: 9999px;
+  /* UI type and code families. Inter is provided by styles/type.css. */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
+
+  /* Legacy neutral ramp until consumers move to UI3 roles. */
+  --n-0a0a0a: #0a0a0a;
+  --n-0c0c0c: #0c0c0c;
+  --n-0d0d0d: #0d0d0d;
+  --n-0e0e0e: #0e0e0e;
+  --n-0f0f0f: #0f0f0f;
+  --n-111111: #111111;
+  --n-141414: #141414;
+  --n-161616: #161616;
+  --n-181818: #181818;
+  --n-191919: #191919;
+  --n-1c1c1c: #1c1c1c;
+  --n-1e1e1e: #1e1e1e;
+  --n-1f1f1f: #1f1f1f;
+  --n-202020: #202020;
+  --n-222222: #222222;
+  --n-232323: #232323;
+  --n-242424: #242424;
+  --n-252525: #252525;
+  --n-2a2a2a: #2a2a2a;
+  --n-2c2c2c: #2c2c2c;
+  --n-383838: #383838;
+  --n-3c3c3c: #3c3c3c;
+  --n-444444: #444444;
+  --n-555555: #555555;
+  --n-5a5a5a: #5a5a5a;
+  --n-666666: #666666;
+  --n-6a6a6a: #6a6a6a;
+  --n-777777: #777777;
+  --n-888888: #888888;
+  --n-8a8a8a: #8a8a8a;
+  --n-999999: #999999;
+  --n-9a9a9a: #9a9a9a;
+  --n-a0a0a0: #a0a0a0;
+  --n-a8a8a8: #a8a8a8;
+  --n-b0b0b0: #b0b0b0;
+  --n-bdbdbd: #bdbdbd;
+  --n-c0c0c0: #c0c0c0;
+  --n-cccccc: #cccccc;
+  --n-cfcfcf: #cfcfcf;
+  --n-d0d0d0: #d0d0d0;
+  --n-d6d6d6: #d6d6d6;
+  --n-d8d8d8: #d8d8d8;
+  --n-dadada: #dadada;
+  --n-dcdcdc: #dcdcdc;
+  --n-dddddd: #dddddd;
+  --n-e0e0e0: #e0e0e0;
+  --n-e6e6e6: #e6e6e6;
+  --n-e8e8e8: #e8e8e8;
+  --n-f0f0f0: #f0f0f0;
+
+  /* Fixed UI3 type ramp. The old --text-N names are compatibility
+     aliases; every rendered size resolves to a UI3 scale. */
+  --text-8: 9px;
+  --text-9: 9px;
+  --text-10: 9px;
+  --text-11: 11px;
+  --text-12: 11px;
+  --text-13: 13px;
+  --text-14: 13px;
+  --text-15: 15px;
+  --text-16: 15px;
+  --text-17: 15px;
+  --text-18: 15px;
+  --text-20: 24px;
+  --text-22: 24px;
+  --text-24: 24px;
+  --text-32: 24px;
+
+  /* ── v3 non-color scales (redesign-v3/report-integration.md §1.4) ──
+     Radius / space / control-height / motion. NOT themed —
+     these are geometry + timing, identical under every theme, so
+     ThemeProvider never re-emits them and test/theme-coverage.spec.ts
+     exempts them by prefix. Nothing consumes them yet; components adopt
+     them per-directory during Phase 2 (never as a codemod). */
+  --radius-0: 0;
+  --radius-2: 2px;
+  --radius-round: 9999px;
+  --space-2: 4px;
+  --space-6: 4px;
+  --space-8: 8px;
+  --space-12: 8px;
+  --space-16: 16px;
+  /* Semantic control heights: chip/field = small, control/action = regular;
+     header = top bar. */
+  --h-chip: 24px;
+  --h-field: 24px;
+  --h-control: 32px;
+  --h-action: 32px;
+  --h-header: 48px;
+  --dur-fast: 150ms;
+  --ease-out: ease-out;
+  --t-bg: background var(--dur-fast) var(--ease-out);
+  --t-left: left var(--dur-fast) var(--ease-out);
+  --t-color: color var(--dur-fast) var(--ease-out);
+  --t-border: border-color var(--dur-fast) var(--ease-out);
+}
+html, body, #root { height: 100%; margin: 0; padding: 0; }
+/* Web: the body paints the app background directly — no transparent body, no
+   native layer behind the document (P6 §5.3.4 derivation; see
+   scripts/derive-web-global-css.ts). overflow:hidden + user-select:none are
+   fine here because the web entry is a dedicated full-window document
+   (same-origin iframe in E20, plan §2). */
+body { background: var(--bg-0); color: var(--fg-0); font-family: var(--font-ui); font-size: var(--text-11); line-height: var(--type-body-medium-line-height); letter-spacing: var(--type-body-medium-tracking); font-weight: var(--type-body-medium-weight); -webkit-font-smoothing: antialiased; user-select: none; overflow: hidden; }
+#root {
+  position: relative;
+  isolation: isolate;
+}
+#root::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1; /* design-token-exempt: behavior — ground layer must sit under #root (Metal preview hole) */
+  pointer-events: none;
+  background: var(--ext-shell);
+}
+*, *::before, *::after { box-sizing: border-box; }
+button { font-family: inherit; }
+
+/* v3 shell ground (w7). The DOCUMENT-level fallback cannot be made
+   v3-dark: `body` is deliberately transparent on desktop so the Metal
+   NSView shows through the `#root` mask hole, and painting `html` would
+   put an opaque canvas back behind that hole. So the fallback is scoped
+   to the two v3 editor shell roots instead — `[data-editor-shell]` is
+   carried by SimplifiedEditorShell. Any transparent gap inside the shell now
+   resolves to the near-black app ground instead of a UA canvas colour
+   or a third-party default. */
+[data-editor-shell] { background: var(--bg-0); }
+
+/* Timeline clip hover-reveal trim handles. */
+[data-clip-id] [data-trim-handle] { opacity: 0; transition: opacity var(--shell-index-duration) var(--shell-index-ease); }
+[data-clip-id]:hover [data-trim-handle] { opacity: var(--shell-index-opacity); }
+[data-clip-id][data-tool="trim"] [data-trim-handle] { opacity: var(--shell-index-opacity); }
+
+    </style>
+
+    <meta charset="UTF-8" />
+    <!-- M9 (§8.2 item 5) — mobile viewport armor: lock zoom (maximum-scale=1,
+         user-scalable=no) so double-tap/pinch don't fight the editor's own
+         gestures, and viewport-fit=cover so env(safe-area-inset-*) reports the
+         notch/home-indicator insets the mobile shell pads against. -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <title>Elevate Editor</title>
+    <!-- No CSP meta here: the artifact is served by Elevate 2.0, which owns
+         security headers; the desktop CSP's file:/elevate-media: schemes are
+         meaningless in a browser. -->
+    <script type="module" crossorigin src="/editor/assets/index-Bt4JcDRa.js"></script>
+    <link rel="stylesheet" crossorigin href="/editor/assets/index-Cl9IT3pZ.css">
+  </head>
+  <body>
+    <div id="root"></div>
+    <!-- Runtime-error sink: hidden <pre> that accumulates every window error /
+         unhandled rejection. Inert in normal use; headless boot probes read it
+         out of --dump-dom to assert a session ran clean (plan verification §6).
+         Registered before the module script so bundle-eval errors are caught. -->
+    <pre id="err-log" style="display: none"></pre>
+    <script>
+      (function () {
+        var log = function (kind, msg) {
+          var el = document.getElementById('err-log');
+          if (el) el.textContent += '[' + kind + '] ' + msg + '\n';
+        };
+        window.addEventListener('error', function (e) {
+          log('error', (e.message || String(e)) + ' @' + (e.filename || '?') + ':' + (e.lineno || 0));
+        });
+        window.addEventListener('unhandledrejection', function (e) {
+          var r = e.reason;
+          log('unhandledrejection', r && (r.stack || r.message) ? r.stack || r.message : String(r));
+        });
+      })();
+    </script>
+  </body>
+</html>

@@ -10,8 +10,6 @@ next-env.d.ts
 
 server/generated/
 
-public/editor/
-
 .env
 .env.*
 !.env.example
