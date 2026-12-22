@@ -3,7 +3,7 @@ import { prisma } from "@/server/db";
 import { env } from "@/server/env";
 import { sendEmail } from "@/server/mail";
 
-function layout(intro: string, action: { label: string; url: string }, footer: string) {
+export function layout(intro: string, action: { label: string; url: string }, footer: string) {
   return {
     text: `${intro}\n\n${action.label}: ${action.url}\n\n${footer}`,
     html: `<p>${intro}</p>
